@@ -59,7 +59,25 @@ impl std::fmt::Display for Prepared {
 pub(crate) fn run(selector: Option<&str>, dependencies_only: bool, json: bool) -> Result<()> {
     let root = require_root()?;
     let scope = scope_here(&root)?;
-    let prepared = prepare(&scope, selector, dependencies_only)?;
+    let ui = crate::ui::Ui::detect(json);
+    let mut spinner = None;
+    let prepared = prepare(&scope, selector, dependencies_only, |phase, next| {
+        if let Some(previous) = spinner.take() {
+            crate::ui::Spinner::finish(previous);
+        }
+        let active = ui.spinner("waiting (progress unavailable)");
+        if active.active() {
+            active.println(&format!(
+                "{}; on success: {next}",
+                super::report::safe_line(phase)
+            ));
+        }
+        spinner = Some(active);
+    });
+    if let Some(active) = spinner {
+        active.finish();
+    }
+    let prepared = prepared?;
     crate::commands::emit(json, &serde_json::json!(prepared), || {
         println!("{prepared}");
     });
@@ -73,12 +91,17 @@ pub(crate) fn prepare(
     scope: &Scope,
     selector: Option<&str>,
     dependencies_only: bool,
+    mut announce: impl FnMut(&str, &str),
 ) -> Result<Prepared> {
     let started = Instant::now();
     let config = load_config(&scope.root);
     let profile = cargo_profile(&config.build_profile);
     if !dependencies_only {
         let problem = select_problem(scope, selector)?;
+        announce(
+            &format!("Compile solution {}", problem.key()),
+            "atc test <problem>",
+        );
         let built = build_problem(&scope.root, &problem, profile)?;
         return Ok(Prepared {
             target: problem.display(),
@@ -91,7 +114,8 @@ pub(crate) fn prepare(
     }
 
     if selector.is_none() && matches!(scope.kind, ScopeKind::Collection) {
-        return prepare_collection(&scope.root, profile, started);
+        announce("Compile collection dependencies", "atc join <contest>");
+        return prepare_collection(&scope.root, profile, started, announce);
     }
 
     let dir = if let Some(selector) = selector {
@@ -109,6 +133,10 @@ pub(crate) fn prepare(
             "no Cargo.toml here; specify a joined problem or run dependency preparation from the workspace root",
         ));
     }
+    announce(
+        &format!("Fetch only (no build): {}", dir.display()),
+        "atc test <problem> --prepare",
+    );
     fetch(&dir, dir.display().to_string(), false, started, None)
 }
 
@@ -116,6 +144,7 @@ fn prepare_collection(
     root: &crate::state::WorkspaceRoot,
     profile: &str,
     started: Instant,
+    mut announce: impl FnMut(&str, &str),
 ) -> Result<Prepared> {
     let (env, description) = crate::rust_env::for_preparation(root)?;
     let cache = root.atc_dir().join("cache");
@@ -134,6 +163,10 @@ fn prepare_collection(
     crate::commands::doctor::check_rust_override(&dir)?;
     let destination = Destination::inspect(root, &dir, true)?;
     if destination.outputs_into(staging.path()) {
+        announce(
+            "Collection: switching to fetch only (temporary output)",
+            "atc test <problem> --prepare",
+        );
         return fetch(
             &dir,
             description,

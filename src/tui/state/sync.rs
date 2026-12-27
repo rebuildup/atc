@@ -90,12 +90,15 @@ impl AppState {
         self.sync_config(project);
         self.sync_results(project);
         self.sync_sources();
+        self.confirmation_changed = matches!(&self.overlay, super::Overlay::SubmitConfirm(plan)
+            if plan.confirmation_changed(project));
         self.sync_cache(project);
         self.sync_profile(project);
         self.sync_contest_default();
         self.sync_watch();
         self.sync_cache_fetches(project);
         self.sync_follow();
+        self.sync_test_statuses();
         self.sync_detail();
         self.expire_toasts();
     }
@@ -219,7 +222,10 @@ impl AppState {
                     if self.results_mtimes.get(&key) == Some(&mtime) {
                         continue;
                     }
-                    if let Some(results) = activity::read_results(project, &contest, &task) {
+                    self.results.remove(&key);
+                    if let Some(results) = activity::read_results(project, &contest, &task)
+                        .filter(|r| r.problem == key)
+                    {
                         self.results.insert(key, results);
                     }
                 }
@@ -242,6 +248,31 @@ impl AppState {
         }
         self.save_jobs.observe(&self.src_mtimes, &mtimes);
         self.src_mtimes = mtimes;
+    }
+
+    // Only the last drawn viewport and inspector can claim a current result.
+    // Newly exposed rows remain unverified until the next sync.
+    fn sync_test_statuses(&mut self) {
+        self.test_statuses.clear();
+        let visible = self.visible_indices();
+        let start = self
+            .rail_scroll
+            .min(visible.len().saturating_sub(self.rail_rows));
+        for index in visible
+            .into_iter()
+            .skip(start)
+            .take(self.rail_rows)
+            .filter(|&i| i != self.selected)
+            .chain(std::iter::once(self.selected))
+        {
+            let Some(problem) = self.problems.get(index) else {
+                continue;
+            };
+            let key = problem.key();
+            if let Some(test) = self.results.get(&key).and_then(|r| r.test.as_ref()) {
+                self.test_statuses.insert(key, test.status(problem, None));
+            }
+        }
     }
 
     /// Auto-follow: the newest event wins — a `src/<label>.rs` save

@@ -15,6 +15,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
 use crate::activity::ProblemResults;
+use crate::activity::results::TestStatus;
 use crate::tui::layout::{Breakpoint, rail_header_rows};
 use crate::tui::state::AppState;
 use crate::tui::theme::Theme;
@@ -263,28 +264,11 @@ fn live_cell_spans(state: &AppState, key: &str, theme: &Theme) -> Vec<Span<'stat
 
 /// Latest test summary for a problem key: badge text + verdict code.
 fn test_summary(state: &AppState, key: &str) -> Option<Summary> {
-    let results = state.results.get(key)?;
-    let test = results.test.as_ref()?;
-    if test.all_pass {
-        return Some(Summary {
-            badge: "PASS".to_owned(),
-            verdict: "PASS".to_owned(),
-            exec: String::new(),
-        });
-    }
-    let first_bad = test.cases.iter().find(|c| !c.pass);
+    state.results.get(key)?.test.as_ref()?;
+    let badge = state.test_label(key);
     Some(Summary {
-        badge: first_bad.map_or_else(
-            || {
-                format!(
-                    "{}/{}",
-                    test.cases.iter().filter(|c| c.pass).count(),
-                    test.cases.len()
-                )
-            },
-            |c| c.verdict.clone(),
-        ),
-        verdict: first_bad.map_or_else(|| "FAIL".to_owned(), |c| c.verdict.clone()),
+        badge: badge.to_owned(),
+        verdict: badge.to_owned(),
         exec: String::new(),
     })
 }
@@ -325,6 +309,14 @@ fn pass_gauge(state: &AppState, key: &str) -> String {
         return String::new();
     };
     let total = test.cases.len();
+    if total == 0
+        || matches!(
+            state.test_status(key),
+            TestStatus::Stale | TestStatus::Unverified
+        )
+    {
+        return String::new();
+    }
     let passed = test.cases.iter().filter(|c| c.pass).count();
     let width = total.min(6);
     let fill = passed.min(width);

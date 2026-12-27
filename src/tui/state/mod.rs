@@ -31,6 +31,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::SystemTime;
 
+use crate::activity::results::TestStatus;
 use crate::activity::{ActivityRecord, ProblemResults, activity_live, now_ms};
 use crate::cache::ContestInfo;
 use crate::config::{self, Config};
@@ -132,6 +133,9 @@ pub struct AppState {
     /// Per-problem results mirrored from `.atc/results/`, keyed by
     /// the `contest/task` problem key.
     pub results: BTreeMap<String, ProblemResults>,
+    /// Statuses checked during the latest sync for the rail viewport and selection.
+    test_statuses: BTreeMap<String, TestStatus>,
+    pub confirmation_changed: bool,
     /// `<contest>/src/<label>.rs` mtimes for save-age display, keyed
     /// by problem key.
     pub src_mtimes: BTreeMap<String, SystemTime>,
@@ -141,6 +145,8 @@ pub struct AppState {
     pub scroll: usize,
     /// Problem-rail vertical scroll offset (rows).
     pub rail_scroll: usize,
+    /// Number of problem rows that fit in the last drawn rail.
+    pub rail_rows: usize,
     /// Selection/visible-set changed; loop re-anchors `rail_scroll`.
     pub(crate) rail_anchor_pending: bool,
     /// Sample-case indices expanded by the user (Enter/Space).
@@ -227,10 +233,13 @@ impl AppState {
             follow: Follow::Auto,
             activities: Vec::new(),
             results: BTreeMap::new(),
+            test_statuses: BTreeMap::new(),
+            confirmation_changed: false,
             src_mtimes: BTreeMap::new(),
             detail: None,
             scroll: 0,
             rail_scroll: 0,
+            rail_rows: 0,
             rail_anchor_pending: false,
             expanded_cases: BTreeSet::new(),
             toasts: Vec::new(),
@@ -270,6 +279,32 @@ impl AppState {
     #[must_use]
     pub fn index_of(&self, key: &str) -> Option<usize> {
         self.problems.iter().position(|e| e.key() == key)
+    }
+
+    pub fn test_status(&self, key: &str) -> &TestStatus {
+        self.test_statuses
+            .get(key)
+            .unwrap_or(&TestStatus::Unverified)
+    }
+
+    pub fn test_label(&self, key: &str) -> &str {
+        match self.test_status(key) {
+            TestStatus::Stale => "STALE",
+            TestStatus::Unverified => "UNVERIFIED",
+            TestStatus::Partial => "PARTIAL",
+            TestStatus::FullWithPartialRerun => "PASS*",
+            TestStatus::Full => "PASS",
+            TestStatus::Failed(_)
+                if self
+                    .results
+                    .get(key)
+                    .and_then(|r| r.test.as_ref())
+                    .is_some_and(|t| t.cases.is_empty()) =>
+            {
+                "UNRUN"
+            }
+            TestStatus::Failed(code) => code,
+        }
     }
 
     /// Currently selected problem, if any.

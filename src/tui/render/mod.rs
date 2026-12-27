@@ -33,7 +33,7 @@ pub(crate) fn render(frame: &mut Frame, state: &AppState) -> Rects {
     header::render(frame, rects.header, &mut rects, state, &theme);
     jobs_strip(frame, rects.jobs, state, &theme, &jobs);
     rail::render(frame, rects.rail, state, &theme, bp);
-    inspector::render(frame, rects.inspector, state, &theme, bp);
+    rects.inspector_scroll = inspector::render(frame, rects.inspector, state, &theme, bp);
     footer::render(frame, rects.footer, &mut rects, state, &theme);
 
     // Toasts anchor bottom-right just above the footer.
