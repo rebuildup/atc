@@ -1,182 +1,105 @@
 # atc
 
-AtCoder の Rust 向け CLI・TUI です。問題文はブラウザで読み、解答はいつものエディタで書きます。ターミナルではサンプルの実行、出力の比較、提出、判定の確認ができます。
+atc は、AtCoder の Rust 解答をターミナルで試すためのツールです。問題文はブラウザーで読み、解答はいつものエディターで書けます。atc はサンプルの取得と実行、入出力の比較、提出と判定の確認を受け持ちます。
 
-**1 コンテストが 1 つの Cargo プロジェクトです。** A 問題の解答は `abc350/src/a.rs` に、B 問題は `abc350/src/b.rs` に置き、ケースと問題情報は `abc350/cases/a/` にまとめます。コンテストのフォルダだけを取り出しても、Cargo でビルド・実行できます。
+| やりたいこと | 読むところ |
+| --- | --- |
+| 3.3.0 を入れる・3.2.0 から更新する | [インストールと更新](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/install.md)（mise・Cargo・アーカイブ） |
+| ログインせずにまず試す | 下の「すぐ試す」・[ABC081 B の練習](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/practice.md) |
+| 競技前に公式 Rust と依存を用意する | [競技用 Rust の準備](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/rust-environment.md) |
+| 普段はコマンドや TUI で回す | [CLI](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/cli.md)・[TUI](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/tui.md)・[設定](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/settings.md) |
+| ブラウザー拡張を使う・提出前に確認する | [ブラウザー連携と提出](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/browser.md) |
+| 途中で詰まった | [症状から探す](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/troubleshooting.md) |
 
-[配布ファイル](https://github.com/rebuildup/atc/releases) · [crates.io](https://crates.io/crates/atcoder-cli) · [TUI のキー操作](#tui)
+## すぐ試す
 
-## インストール
+空の作業ディレクトリで ABC081 B を試します。ログインも提出も行いません。macOS・Linux のシェルでも Windows の PowerShell でも、以下の操作は同じです。既存の作業場の外で、まだ存在しない `atcoder` を作ります。
 
-サンプルの実行には Rust と Cargo が必要です。バイナリは macOS（Apple Silicon / Intel）、Linux（x86_64）、Windows（x86_64）向けに配布します。
-
-### mise でプロジェクトごとに導入する
-
-複数のコンテストを置く作業ディレクトリを一つ作ります。すでにある場合はその中で始めてください。
+Rust と Cargo がなければ [導入手順](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/install.md) で先に準備します。Cargo やアーカイブで atc を入れる場合も先に済ませます。mise を使う場合は、下の `cd` の後にそのディレクトリで版を指定します。
 
 ```sh
 mkdir atcoder
 cd atcoder
 ```
 
-[Releases](https://github.com/rebuildup/atc/releases) で利用する版を選び、次を実行します。
-
-| 利用する版 | 作業ディレクトリで実行 |
-| --- | --- |
-| v3.2.0 | `mise use github:rebuildup/atc@3.2.0` |
-
-`mise` を有効にしたシェルで `atc --version` を実行し、選んだ版を確認します。別のコマンドが起動する場合は `mise exec -- atc --version` で確認できます。
-
-### Cargo で導入する場合
-
-パッケージ名は [`atcoder-cli`](https://crates.io/crates/atcoder-cli)、実行ファイル名は `atc` です。crates.io の同名パッケージ `atc` は別のプロジェクトです。以下でバージョンを指定できます。
-
-```sh
-cargo install atcoder-cli --version 3.2.0 --locked
-```
-
-### リリースアーカイブで導入する場合
-
-[Releases](https://github.com/rebuildup/atc/releases) から、お使いの環境に合うファイルを選びます。アーカイブ名は `atc-v<version>-<target>` 形式です。
-
-| 環境 | アーカイブ |
-| --- | --- |
-| macOS（Apple Silicon） | `atc-v3.2.0-aarch64-apple-darwin.tar.gz` |
-| macOS（Intel） | `atc-v3.2.0-x86_64-apple-darwin.tar.gz` |
-| Linux（x86_64） | `atc-v3.2.0-x86_64-unknown-linux-gnu.tar.gz` |
-| Windows（x86_64） | `atc-v3.2.0-x86_64-pc-windows-msvc.zip` |
-
-アーカイブと同じページにある `SHA256SUMS.txt` でチェックサムを確認します。**ダウンロードまたはチェックサム確認に失敗した場合は、展開も配置も行わないでください。** 確認できたら展開し、`atc`（Windows は `atc.exe`）を PATH の通った**実在する**ディレクトリに置きます。
-
-```sh
-# macOS / Linux の例(v3.2.0・Apple Silicon の場合)
-curl -LO https://github.com/rebuildup/atc/releases/download/v3.2.0/atc-v3.2.0-aarch64-apple-darwin.tar.gz
-curl -LO https://github.com/rebuildup/atc/releases/download/v3.2.0/SHA256SUMS.txt
-grep aarch64-apple-darwin SHA256SUMS.txt | shasum -a 256 -c   # OK と出ることを確認してから次へ
-tar -xzf atc-v3.2.0-aarch64-apple-darwin.tar.gz
-mkdir -p ~/.local/bin                                        # 配置先が存在することを確認
-install -m 755 atc ~/.local/bin/atc                          # PATH の通ったディレクトリに置き換えてください
-```
-
-Windows では PowerShell で同じ契約を確認します。
-
-```powershell
-curl.exe -LO https://github.com/rebuildup/atc/releases/download/v3.2.0/atc-v3.2.0-x86_64-pc-windows-msvc.zip
-curl.exe -LO https://github.com/rebuildup/atc/releases/download/v3.2.0/SHA256SUMS.txt
-$line = (Get-Content SHA256SUMS.txt | Select-String 'x86_64-pc-windows-msvc' | Select-Object -First 1).Line
-$expected = ($line -split '\s+')[0]
-$actual = (Get-FileHash .\atc-v3.2.0-x86_64-pc-windows-msvc.zip -Algorithm SHA256).Hash.ToLower()
-if ($expected -ne $actual) { throw "checksum mismatch; do not extract" }
-# 一致したら:
-Expand-Archive .\atc-v3.2.0-x86_64-pc-windows-msvc.zip -DestinationPath .
-# atc.exe を PATH の通った実在するディレクトリへ移動
-```
-
-`atc --version` で `atc 3.2.0` と表示されれば完了です。
-
-## 過去問を解く
-
-まずはログインせず、[ABC350 A](https://atcoder.jp/contests/abc350/tasks/abc350_a) のサンプルを試します。以下は作業ディレクトリの直下で実行します。
+`atc --version` で `atc 3.3.0` を確認してから初期化します。以下の `nvim` は、使い慣れたエディターに置き換えて構いません。
 
 ```sh
 atc init
 atc doctor
-atc join abc350_a
-nvim abc350/src/a.rs
 ```
 
-`nvim` は好きなエディタに置き換えられます。解答を書いて保存したら、同じディレクトリから実行します。
+`initialized atc workspace` と出たら `.atc/` ができています。`doctor` に `FAIL` があれば先にその行を直します。競技用 Rust 1.89.0 が未導入なら、rustup を入れたシェルで `rustup toolchain install 1.89.0` を実行してください。Windows でリンカーが見つからない場合は [MSVC の準備](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/troubleshooting.md) を確認します。
+
+空の作業場では、参加済みの問題がない、未ログイン、拡張が未設定などの `warn` が出ても `doctor: all required checks passed` ならこの練習を続けられます。競技用の版は `rust-environment` 行の `requested` と `effective` を見ます。
+
+雛形を試すなら、初回の `join` より前に `nvim .atc/template.rs` を開きます。`gg`、`O` の順に押し、先頭行に `// practice` と入力して、`Esc`、`:wq`、`Enter` で保存します。すでにある解答には、雛形を変えて再度 `join` しても反映されません。
+
+`nvim .atc/rust.toml` を開き、この新しい練習用ディレクトリに限って、次の内容に置き換えます。`ggVG` で全行を選び、`c` で置き換えて `Esc`、`:wq`、`Enter` で保存できます。外部クレートを使わない設定なので、まず短い準備で試せます。競技で公式の全依存を使う場合は [競技用 Rust の準備](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/rust-environment.md) を参照してください。
+
+```toml
+snapshot = "bundled"
+toolchain = "1.89.0"
+edition = "2024"
+dependencies = "none"
+```
 
 ```sh
-atc test abc350_a
-atc test abc350_a --case 1
+atc doctor
+atc test --prepare --dependencies-only
 ```
 
-コンテスト全体を準備するには `atc join abc350` を使います。次のコンテストも同じ場所で `atc join abc351` と実行できます。
+初回は Cargo の処理を待ちます。`waiting (progress unavailable)` は進捗率を表示できないという意味で、停止したことを示す表示ではありません。シェルに戻り、`prepared competition dependencies for ...` が出れば依存の準備は完了です。`fetched dependencies for ...` なら取得だけが完了しており、コンパイルは初回のテストで行われます。
+
+```sh
+atc join abc081_b
+nvim abc081/src/b.rs
+```
+
+`joined abc081_b` と `1 problem(s) ready` が出たら、`abc081/src/b.rs` が解答、`abc081/cases/b/` がケースの置き場です。雛形を編集した場合は、解答の先頭に `// practice` があることを確認します。
+
+[問題文](https://atcoder.jp/contests/abc081/tasks/abc081_b?lang=ja) を読んで解答を書くか、動作だけ試すなら [練習ページの折りたたみ](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/practice.md) にある解答を使います。保存後、`atcoder` 直下から実行します。
+
+```sh
+atc test abc081/abc081_b
+```
+
+練習用の誤答を Windows で実行した CLI 出力の抜粋です。ケース 1 は期待値 2 に対して 1、ケース 3 は 8 に対して 7 です。時間や行番号は環境によって変わります。
 
 ```text
-atcoder/
-├── .atc/                  設定、セッション、実行結果
-├── abc350/
-│   ├── Cargo.toml
-│   ├── src/
-│   │   ├── a.rs
-│   │   └── b.rs
-│   └── cases/
-│       └── a/
-│           ├── sample_1.in
-│           ├── sample_1.out
-│           └── problem.json
-└── abc351/
-    ├── Cargo.toml
-    └── src/a.rs
+WA abc081/abc081_b  case 1 (sample_1.in)  910ms
+PASS abc081/abc081_b  case 2 (sample_2.in)  903ms
+WA abc081/abc081_b  case 3 (sample_3.in)  902ms
+
+abc081/abc081_b case 1 (sample_1.in)
+  WA: output differs from expected
+  input:
+    3
+    8 12 40
+  expected: 2
+  stdout: 1
+  stderr: [src\b.rs:6:20] n = 2
+  rerun: atc test abc081/abc081_b --case 1
+  full output: atc test abc081/abc081_b --case 1 --json
+
+PASS with stderr: atc test abc081/abc081_b --case 2
+1 passed, 2 failed
 ```
 
-`abc350/cases/a/` に移動すると、引数なしの `atc test` でその問題を実行できます。作業ディレクトリに複数の A 問題がある場合は、`abc350_a` のように問題を指定してください。
-
-### Cargo だけで実行する
-
-`abc350/` に移動し、入力を渡して標準出力を確認します。親の `.atc/` や `atc` コマンドは不要です。
-
-```sh
-cargo run --quiet --bin a < cases/a/sample_1.in
-```
-
-PowerShell では次のように入力を渡せます。
-
-```powershell
-Get-Content -Raw cases/a/sample_1.in | cargo run --quiet --bin a
-```
+CLI では `atc test abc081/abc081_b --case 2` で成功時の `dbg!` も見られます。直して保存したら `--case 1` で失敗した入力を試し、最後は `--case` を外して `3 passed, 0 failed` を確認します。まだ通らなければ [テストの読み方と復旧](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/practice.md) を参照してください。
 
 <a id="tui"></a>
 
 ## TUI
 
-作業ディレクトリで `atc` を引数なしで起動します。別ペインでエディタや `atc test` を使いながら、TUI で進捗とテスト結果を確認できます。常駐デーモンは不要です。
+同じ `atcoder` を開いた端末をもう一つ用意し、片方で `nvim abc081/src/b.rs`、もう片方で引数なしの `atc` を起動します。`j` / `k` または上下キーで B を選び、`t` でテストします。`Enter` / `Space` で入出力を開き、`Ctrl+D` / `Ctrl+U` で続きを読みます。`q` で終了します。[キーと表示の一覧](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/tui.md)
 
-| キー | 操作 |
-| --- | --- |
-| `↑` / `↓` または `k` / `j` | 問題を選択 |
-| `o` / `O` | 問題文 / 順位表をブラウザで開く |
-| `t` / `r` | サンプルを実行 / 問題データを再取得 |
-| `s` | 選択した問題の提出確認を開く |
-| `c` | コンテストの切り替え・開始待ち（Watch-Join） |
-| `u` | プロフィール・レート計算 |
-| `Ctrl+P` または `:` | コマンドパレット |
-| `,` / `?` | 設定 / ヘルプ |
-| `q` / `Ctrl+C` | 終了 |
+## 2 回目以降
 
-## ログインと提出
+いつもの作業場に戻り、まだ用意していない問題だけ `atc join` で取得します。B を続けるなら、`nvim abc081/src/b.rs` で編集・保存 → `atc test abc081/abc081_b` → 失敗した箇所を直して全件再試験、の繰り返しです。提出する場合は、送る問題・ファイル・言語を [提出前の確認](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/browser.md) に沿って確かめます。
 
-1. 作業ディレクトリで `atc extension` を実行し、ブラウザ拡張を `.atc/browser-extension/` に書き出します。
-2. 初回は Chrome の `chrome://extensions` でデベロッパーモードを有効にし、「パッケージ化されていない拡張機能を読み込む」から表示されたディレクトリを選びます。atc を更新したら `atc extension` を再実行し、同じ拡張機能の「再読み込み」を押します。
-3. `atc login` を実行し、端末に表示されたペアリング URL を開いて AtCoder へのログインを完了します。端末で接続結果を確認してください。
+## 開発とライセンス
 
-拡張機能には AtCoder ページを直接補助するモジュールが含まれ、chrome://extensions の「詳細」→「拡張機能のオプション」から機能ごとに ON/OFF を切り替えられます。モジュールはログインや bridge の起動なしで動作するため、ページ補助だけを使う場合は拡張機能の読み込みだけで初期設定は完了します。atc を更新したら `atc extension` を再実行して同梱ファイルを更新し、拡張機能を再読み込みしてください。
+[ガイド一覧](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/index.md) · [設計仕様](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/v2-design.md) · [開発手順](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/AGENTS.md) · [第三者ライセンス](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/third-party-licenses.md)
 
-これまで Tampermonkey で同等のユーザースクリプトを使っていた場合は、拡張機能側のモジュールと二重に動作しないよう、対象のスクリプトを Tampermonkey 上で無効化してください（これはユーザー操作です。cargo-compete 連携は本バージョンの対象外です）。
-
-拡張機能に同梱される第三者コードのライセンス表示は `THIRD_PARTY_LICENSES.txt`（エクスポート先の `.atc/browser-extension/` 内）と `docs/third-party-licenses.md` を参照してください。
-
-**次のコマンドは AtCoder に実際に提出します。** 問題と保存済みの解答を確認し、提出するときだけ実行してください。提出後は判定結果を待ちます。
-
-```sh
-atc submit abc350_a
-```
-
-セッションは `.atc/credentials/session.json` に保存されます。ペアリング URL やセッションファイルは共有しないでください。`atc logout` で保存済みのセッションを破棄できます。
-
-## 困ったとき
-
-- **別の `atc` が起動する**　PATH 上に同名の別ツール(例: Debian `bsdgames` の `atc`、AtCoder 向けの別 CLI `DuGlaser/atc`)があると競合することがあります。まず shell でどの実行ファイルが解決されるか確認してください — PowerShell なら `Get-Command atc`、POSIX shell なら `type -a atc` です。意図したバイナリのパスと `atc --version` の出力を確認してから `atc doctor` を実行します(別ツールが先に解決されている場合、そのツールの `doctor` ではなくパスを直してください)。`atc doctor` の `binary` 項目でも PATH 上の `atc` 解決結果と競合を一覧できます。
-- **Cargo が見つからない**　`atc test` と同じシェルで `cargo --version` と `rustc --version` を確認します。mise 経由のときだけ失敗する場合は `mise exec -- cargo --version` と比較し、`RUSTUP_HOME` と `CARGO_HOME` の設定を確認してください。
-- **`mise exec` 経由で `atc test` が Cargo を起動できない**　atc を mise の project pin で入れ、Rust を rustup 等で別管理している場合、mise の `cargo` shim にバージョンが未設定で `cargo build failed` になることがあります（`atc doctor` が `cargo present but --version failed` を警告します）。プロジェクト内だけで直すには、そのディレクトリで `mise use rust@<version>` を実行して `mise.toml` に rust を追加するか、`~/.cargo/bin` を PATH の先頭に置いて atc のバイナリを直接実行してください。グローバルの mise/rustup 設定は変更不要です。
-- **サンプルを取得し直したい**　`atc get abc350_a` で問題データと公式サンプルを更新します。自作ケースには `sample_N.in` / `sample_N.out` 以外の名前を使ってください。
-
-各コマンドの引数は `atc --help` や `atc test --help` で確認できます。機械処理向けの出力には `--json` を付けます。
-
-## 開発
-
-リポジトリのルートで `cargo build --release --locked` を実行すると、`target/release/` に実行ファイルが生成されます。[設計仕様](docs/v2-design.md) と [開発手順](AGENTS.md) も参照してください。
-
-ライセンスは MIT または Apache-2.0 です。
+ライセンスは [MIT](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/LICENSE-MIT) または [Apache-2.0](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/LICENSE-APACHE) です。

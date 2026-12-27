@@ -8,13 +8,10 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-use crate::activity::{self, activity_live, now_ms};
+use crate::activity::{self, now_ms};
 use crate::config;
 use crate::state::{WorkspaceRoot, load_bridge, load_session, load_session_handle};
-use crate::tui::state::{
-    AUTO_TEST_DEBOUNCE_MS, AppState, CaseIo, DetailData, Follow, Toast, ToastKind, preview,
-};
-use crate::tui::worker::Job;
+use crate::tui::state::{AppState, CaseIo, DetailData, Follow, Toast, ToastKind, preview};
 use crate::workspace::{
     ProblemRef, compare_case_inputs, is_problem_dir, list_all_problems, list_contests,
 };
@@ -93,14 +90,16 @@ impl AppState {
         self.sync_config(project);
         self.sync_results(project);
         self.sync_sources();
+        self.confirmation_changed = matches!(&self.overlay, super::Overlay::SubmitConfirm(plan)
+            if plan.confirmation_changed(project));
         self.sync_cache(project);
         self.sync_profile(project);
         self.sync_contest_default();
         self.sync_watch();
         self.sync_cache_fetches(project);
         self.sync_follow();
+        self.sync_test_statuses();
         self.sync_detail();
-        self.sync_auto_test();
         self.expire_toasts();
     }
 
@@ -223,7 +222,10 @@ impl AppState {
                     if self.results_mtimes.get(&key) == Some(&mtime) {
                         continue;
                     }
-                    if let Some(results) = activity::read_results(project, &contest, &task) {
+                    self.results.remove(&key);
+                    if let Some(results) = activity::read_results(project, &contest, &task)
+                        .filter(|r| r.problem == key)
+                    {
                         self.results.insert(key, results);
                     }
                 }
@@ -244,59 +246,31 @@ impl AppState {
                 mtimes.insert(problem.key(), mtime);
             }
         }
-        let now = now_ms();
-        for (key, mtime) in &mtimes {
-            let ms = mtime_ms(*mtime);
-            if self.last_src_ms.get(key).is_some_and(|old| ms > *old) {
-                // A save landed: (re)arm the debounce timer.
-                self.auto_test_due
-                    .insert(key.clone(), now + AUTO_TEST_DEBOUNCE_MS);
-            }
-        }
-        self.last_src_ms = mtimes
-            .iter()
-            .map(|(key, mtime)| (key.clone(), mtime_ms(*mtime)))
-            .collect();
+        self.save_jobs.observe(&self.src_mtimes, &mtimes);
         self.src_mtimes = mtimes;
     }
 
-    /// Emits debounced auto-test jobs: due timers fire once, skipped
-    /// while a test for that problem is already live or queued. The
-    /// job selector is the official task id — unique across the whole
-    /// workspace and resolvable from any scope.
-    fn sync_auto_test(&mut self) {
-        if !self.config.auto_test_on_save {
-            self.auto_test_due.clear();
-            return;
-        }
-        let now = now_ms();
-        let due: Vec<String> = self
-            .auto_test_due
-            .iter()
-            .filter(|(_, at)| **at <= now)
-            .map(|(key, _)| key.clone())
-            .collect();
-        for key in due {
-            self.auto_test_due.remove(&key);
-            let Some(problem) = self.problems.iter().find(|p| p.key() == key) else {
+    // Only the last drawn viewport and inspector can claim a current result.
+    // Newly exposed rows remain unverified until the next sync.
+    fn sync_test_statuses(&mut self) {
+        self.test_statuses.clear();
+        let visible = self.visible_indices();
+        let start = self
+            .rail_scroll
+            .min(visible.len().saturating_sub(self.rail_rows));
+        for index in visible
+            .into_iter()
+            .skip(start)
+            .take(self.rail_rows)
+            .filter(|&i| i != self.selected)
+            .chain(std::iter::once(self.selected))
+        {
+            let Some(problem) = self.problems.get(index) else {
                 continue;
             };
-            let selector = problem.key();
-            let display = problem.display();
-            let already_live = self.activities.iter().any(|r| {
-                r.activity.problem.as_deref() == Some(key.as_str())
-                    && r.activity.kind == "test"
-                    && activity_live(&r.activity, now)
-            });
-            let already_queued = self
-                .pending_jobs
-                .iter()
-                .any(|j| matches!(j, Job::Test { problem: Some(s) } if *s == selector));
-            if !already_live && !already_queued {
-                self.pending_jobs.push(Job::Test {
-                    problem: Some(selector),
-                });
-                self.push_toast(ToastKind::Info, format!("auto-test on save: {display}"));
+            let key = problem.key();
+            if let Some(test) = self.results.get(&key).and_then(|r| r.test.as_ref()) {
+                self.test_statuses.insert(key, test.status(problem, None));
             }
         }
     }
@@ -400,32 +374,31 @@ impl AppState {
             let mut inputs: Vec<std::path::PathBuf> = paths
                 .iter()
                 .filter(|p| {
-                    p.file_name()
-                        .and_then(|n| n.to_str())
-                        .is_some_and(|n| n.to_ascii_lowercase().ends_with(".in"))
+                    p.is_file()
+                        && p.file_name()
+                            .and_then(|n| n.to_str())
+                            .is_some_and(|n| n.to_ascii_lowercase().ends_with(".in"))
                 })
                 .cloned()
                 .collect();
             inputs.sort_by(|a, b| compare_case_inputs(a, b));
-            let test_cases = self
-                .results
-                .get(&key)
-                .and_then(|r| r.test.as_ref())
-                .map(|t| &t.cases);
             for (index, input) in inputs.iter().enumerate() {
                 let n = index + 1;
                 let expected = crate::commands::test::cases::expected_for(input, &paths)
                     .unwrap_or_else(|| input.with_extension("out"));
-                let result = test_cases.and_then(|cs| cs.iter().find(|c| c.case == n));
                 cases.push(CaseIo {
                     case: n,
+                    input_file: input
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned(),
                     input: fs::read_to_string(input)
                         .map(|t| preview(&t))
                         .unwrap_or_default(),
                     expected: fs::read_to_string(&expected)
                         .map(|t| preview(&t))
                         .unwrap_or_default(),
-                    actual: result.map_or_else(String::new, |c| preview(&c.actual)),
                 });
             }
         }

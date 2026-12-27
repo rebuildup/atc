@@ -33,7 +33,7 @@ pub(crate) fn render(frame: &mut Frame, state: &AppState) -> Rects {
     header::render(frame, rects.header, &mut rects, state, &theme);
     jobs_strip(frame, rects.jobs, state, &theme, &jobs);
     rail::render(frame, rects.rail, state, &theme, bp);
-    inspector::render(frame, rects.inspector, state, &theme, bp);
+    rects.inspector_scroll = inspector::render(frame, rects.inspector, state, &theme, bp);
     footer::render(frame, rects.footer, &mut rects, state, &theme);
 
     // Toasts anchor bottom-right just above the footer.
@@ -49,8 +49,34 @@ pub(crate) fn render(frame: &mut Frame, state: &AppState) -> Rects {
         Overlay::Join { .. } => modals::render_join(frame, area, state, &theme),
         Overlay::Contests { .. } => contests::render(frame, area, &mut rects, state, &theme),
         Overlay::Profile { .. } => profile::render(frame, area, &mut rects, state, &theme),
-        Overlay::SubmitConfirm => modals::render_submit(frame, area, state, &theme),
+        Overlay::SubmitPreparing { target, .. } => {
+            modals::render_submit_feedback(
+                frame,
+                area,
+                state,
+                &theme,
+                &format!("Checking the official submit form for {target}…"),
+                false,
+            );
+        }
+        Overlay::SubmitConfirm(plan) => modals::render_submit(frame, area, state, &theme, plan),
+        Overlay::SubmitFeedback {
+            message,
+            browser_url,
+        } => {
+            modals::render_submit_feedback(
+                frame,
+                area,
+                state,
+                &theme,
+                message,
+                browser_url.is_some(),
+            );
+        }
         Overlay::Doctor => modals::render_doctor(frame, area, state, &theme),
+        Overlay::RustUpdate { result, scroll, .. } => {
+            modals::render_rust_update(frame, area, state, &theme, result.as_ref(), *scroll);
+        }
         Overlay::Help => modals::render_help(frame, area, state, &theme),
         Overlay::None => {}
     }
