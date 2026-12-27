@@ -80,11 +80,25 @@ fn state_requires_token_and_projects_atc() {
     let bridge = Bridge::start(&project).expect("bridge");
     let info = bridge.info().clone();
 
-    // No token → 401.
+    // No token → 401. Distinguish a transport/connection failure
+    // from an HTTP response so a flaky run reports which layer broke
+    // (#889): the observed intermittent failure carried no status.
     let denied = ureq::get(&format!("http://127.0.0.1:{}/state", info.port))
         .timeout(Duration::from_secs(5))
         .call();
-    assert!(matches!(denied, Err(ureq::Error::Status(401, _))));
+    match denied {
+        Err(ureq::Error::Status(code, _)) => {
+            assert_eq!(code, 401, "/state without credentials must return 401");
+        }
+        Err(err) => panic!(
+            "/state without credentials: connection/transport failure, \
+             no HTTP response received: {err}"
+        ),
+        Ok(resp) => panic!(
+            "/state without credentials returned HTTP {} — expected 401",
+            resp.status()
+        ),
+    }
 
     let (status, body) = get(&info, "/state");
     assert_eq!(status, 200);
