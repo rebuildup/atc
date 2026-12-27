@@ -72,7 +72,7 @@ Windows の解答パスは `abc081\src\b.rs` でも指定できます。コン�
 | `atc login` | ブラウザーで認証し、その作業場にセッションを保存する。既定では秘密の URL を表示しない。 |
 | `atc login --show-pairing-url` | ブラウザーが開かない場合に、秘密の URL を自分で開くための対話用オプション。`--json` とは併用不可。 |
 | `atc logout` | その作業場で atc が保存したセッションを破棄する。ブラウザーのサインアウトとは別。 |
-| `atc submit [問題] [--language パターン]` | 省略時は範囲内で 1 問の場合のみ。`--language` の既定は `config.json` の `language`（未設定なら `rust`）。たとえば B を Rust で送るなら構文は `atc submit abc081/abc081_b --language rust`。保存済み解答を送信し、判定を待つ。 |
+| `atc submit [問題] [--language パターン]` | 省略時は範囲内で 1 問の場合のみ。`--language` の既定は `config.json` の `language`（未設定なら `rust`）。たとえば B を Rust で送るなら構文は `atc submit abc081/abc081_b --language rust`。保存済み解答を送信し、判定を待つ。公式フォームがブラウザー認証を求める場合は直接送らず、拡張が公式フォームを記入した状態（`prepared`・未送信）まで進める。認証と Submit はブラウザーで自分で行う。[詳細](browser.md) |
 
 ## 全体オプションと終了状態
 

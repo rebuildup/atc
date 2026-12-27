@@ -2,6 +2,8 @@
 //! the remote session relay, token auth, and the
 //! process-wide [`ensure`] slot (design doc §state-sync).
 
+mod handoff;
+
 use std::fs;
 use std::time::Duration;
 
@@ -46,9 +48,13 @@ fn get_with(info: &BridgeInfo, path: &str, token: &str) -> (u16, Option<Value>) 
 }
 
 fn post(info: &BridgeInfo, path: &str, body: &Value) -> (u16, Option<Value>) {
+    post_with(info, path, &info.service_token, body)
+}
+
+fn post_with(info: &BridgeInfo, path: &str, token: &str, body: &Value) -> (u16, Option<Value>) {
     let result = ureq::post(&format!("http://127.0.0.1:{}{path}", info.port))
         .timeout(Duration::from_secs(10))
-        .set("Authorization", &format!("Bearer {}", info.service_token))
+        .set("Authorization", &format!("Bearer {token}"))
         .set("Content-Type", "application/json")
         .send_string(&body.to_string());
     match result {
@@ -354,6 +360,7 @@ fn ensure_stale_bridge_json_falls_back_to_owned() {
             port: 1, // privileged/unused; connection refused instantly
             service_token: "dead".to_owned(),
             state_token: String::new(),
+            handoff_token: String::new(),
         },
     )
     .expect("save bridge");
