@@ -85,7 +85,8 @@ fn all_failures_and_selected_pass_show_the_executed_io() {
         "stdout: (empty)",
         "third\\u{1b}[32m",
         "1 passed, 2 failed",
-        "1 passing case(s) wrote stderr",
+        "PASS with stderr: atc test abc081/abc081_b --case 2",
+        "WA abc081/abc081_b  case 3",
         "atc test abc081/abc081_b --case 3",
     ] {
         assert!(stdout.contains(text), "missing {text:?}: {stdout}");
