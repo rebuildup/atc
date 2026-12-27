@@ -90,6 +90,8 @@ impl AppState {
         self.sync_config(project);
         self.sync_results(project);
         self.sync_sources();
+        self.confirmation_changed = matches!(&self.overlay, super::Overlay::SubmitConfirm(plan)
+            if plan.confirmation_changed(project));
         self.sync_cache(project);
         self.sync_profile(project);
         self.sync_contest_default();
@@ -219,7 +221,11 @@ impl AppState {
                     if self.results_mtimes.get(&key) == Some(&mtime) {
                         continue;
                     }
-                    if let Some(results) = activity::read_results(project, &contest, &task) {
+                    self.test_statuses.remove(&key);
+                    self.results.remove(&key);
+                    if let Some(results) = activity::read_results(project, &contest, &task)
+                        .filter(|r| r.problem == key)
+                    {
                         self.results.insert(key, results);
                     }
                 }
@@ -228,6 +234,8 @@ impl AppState {
         self.results_mtimes = seen;
         self.results
             .retain(|key, _| self.results_mtimes.contains_key(key));
+        self.test_statuses
+            .retain(|key, _| self.results.contains_key(key));
     }
 
     /// Stats every joined problem's `src/<label>.rs` for save ages
@@ -235,9 +243,19 @@ impl AppState {
     /// key.
     fn sync_sources(&mut self) {
         let mut mtimes = BTreeMap::new();
+        let selected = self.selected_entry().map(ProblemRef::key);
         for problem in &self.problems {
+            let key = problem.key();
             if let Ok(mtime) = fs::metadata(problem.source_path()).and_then(|m| m.modified()) {
-                mtimes.insert(problem.key(), mtime);
+                mtimes.insert(key.clone(), mtime);
+            }
+            // Recheck the active problem even on timestamp-preserving saves.
+            if (selected.as_ref() == Some(&key)
+                || self.src_mtimes.get(&key) != mtimes.get(&key)
+                || !self.test_statuses.contains_key(&key))
+                && let Some(test) = self.results.get(&key).and_then(|r| r.test.as_ref())
+            {
+                self.test_statuses.insert(key, test.status(problem, None));
             }
         }
         self.save_jobs.observe(&self.src_mtimes, &mtimes);

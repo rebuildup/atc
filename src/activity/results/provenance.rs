@@ -256,29 +256,35 @@ pub(crate) fn submission_test_status(
     else {
         return TestStatus::Unverified;
     };
-    let Some(provenance) = result.provenance else {
-        return TestStatus::Unverified;
-    };
-    if let Some(fingerprint) = &provenance.fingerprint
-        && !snapshot(problem, Some(source)).is_ok_and(|input| &input.fingerprint == fingerprint)
-    {
-        return TestStatus::Stale;
-    }
-    match provenance.status {
-        Coverage::Failed => {
-            TestStatus::Failed(result.cases.iter().find(|case| !case.pass).map_or_else(
-                || "run did not complete".to_owned(),
-                |case| case.verdict.clone(),
-            ))
-        }
-        Coverage::Stale => TestStatus::Stale,
-        Coverage::Full if provenance.fingerprint.is_some() && result.all_pass => TestStatus::Full,
-        Coverage::Partial
-            if provenance.full_pass_at_ms.is_some() && provenance.fingerprint.is_some() =>
+    result.status(problem, Some(source))
+}
+
+impl TestResultFile {
+    pub(crate) fn status(&self, problem: &ProblemRef, source: Option<&str>) -> TestStatus {
+        let Some(provenance) = &self.provenance else {
+            return TestStatus::Unverified;
+        };
+        if let Some(fingerprint) = &provenance.fingerprint
+            && !snapshot(problem, source).is_ok_and(|input| &input.fingerprint == fingerprint)
         {
-            TestStatus::FullWithPartialRerun
+            return TestStatus::Stale;
         }
-        Coverage::Partial => TestStatus::Partial,
-        Coverage::Full => TestStatus::Unverified,
+        match provenance.status {
+            Coverage::Failed => {
+                TestStatus::Failed(self.cases.iter().find(|case| !case.pass).map_or_else(
+                    || "run did not complete".to_owned(),
+                    |case| case.verdict.clone(),
+                ))
+            }
+            Coverage::Stale => TestStatus::Stale,
+            Coverage::Full if provenance.fingerprint.is_some() && self.all_pass => TestStatus::Full,
+            Coverage::Partial
+                if provenance.full_pass_at_ms.is_some() && provenance.fingerprint.is_some() =>
+            {
+                TestStatus::FullWithPartialRerun
+            }
+            Coverage::Partial => TestStatus::Partial,
+            Coverage::Full => TestStatus::Unverified,
+        }
     }
 }

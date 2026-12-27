@@ -52,6 +52,8 @@ pub(crate) fn fixture_state(problems: &[&str]) -> AppState {
         follow: Follow::Auto,
         activities: Vec::new(),
         results: BTreeMap::new(),
+        test_statuses: BTreeMap::new(),
+        confirmation_changed: false,
         src_mtimes: BTreeMap::new(),
         detail: None,
         scroll: 0,

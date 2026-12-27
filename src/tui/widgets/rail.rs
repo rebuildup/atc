@@ -221,7 +221,11 @@ fn test_cell_spans(state: &AppState, key: &str, theme: &Theme) -> Vec<Span<'stat
     let Some(summary) = test_summary(state, key) else {
         return vec![Span::styled(" --       ".to_owned(), theme.muted())];
     };
-    let gauge = pass_gauge(state, key);
+    let gauge = if matches!(summary.badge.as_str(), "STALE" | "UNVERIFIED") {
+        String::new()
+    } else {
+        pass_gauge(state, key)
+    };
     vec![
         pill(&summary.badge, &summary.verdict, theme),
         Span::styled(format!(" {gauge}  "), theme.muted()),
@@ -263,28 +267,11 @@ fn live_cell_spans(state: &AppState, key: &str, theme: &Theme) -> Vec<Span<'stat
 
 /// Latest test summary for a problem key: badge text + verdict code.
 fn test_summary(state: &AppState, key: &str) -> Option<Summary> {
-    let results = state.results.get(key)?;
-    let test = results.test.as_ref()?;
-    if test.all_pass {
-        return Some(Summary {
-            badge: "PASS".to_owned(),
-            verdict: "PASS".to_owned(),
-            exec: String::new(),
-        });
-    }
-    let first_bad = test.cases.iter().find(|c| !c.pass);
+    state.results.get(key)?.test.as_ref()?;
+    let badge = state.test_label(key);
     Some(Summary {
-        badge: first_bad.map_or_else(
-            || {
-                format!(
-                    "{}/{}",
-                    test.cases.iter().filter(|c| c.pass).count(),
-                    test.cases.len()
-                )
-            },
-            |c| c.verdict.clone(),
-        ),
-        verdict: first_bad.map_or_else(|| "FAIL".to_owned(), |c| c.verdict.clone()),
+        badge: badge.to_owned(),
+        verdict: badge.to_owned(),
         exec: String::new(),
     })
 }
