@@ -59,7 +59,15 @@ impl std::fmt::Display for Prepared {
 pub(crate) fn run(selector: Option<&str>, dependencies_only: bool, json: bool) -> Result<()> {
     let root = require_root()?;
     let scope = scope_here(&root)?;
-    let prepared = prepare(&scope, selector, dependencies_only)?;
+    let ui = crate::ui::Ui::detect(json);
+    let spinner = ui.spinner(if dependencies_only {
+        "preparing dependencies"
+    } else {
+        "preparing"
+    });
+    let prepared = prepare(&scope, selector, dependencies_only);
+    spinner.finish();
+    let prepared = prepared?;
     crate::commands::emit(json, &serde_json::json!(prepared), || {
         println!("{prepared}");
     });
