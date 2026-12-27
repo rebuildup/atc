@@ -4,25 +4,27 @@ atc は、AtCoder の Rust 解答をターミナルで試すためのツール�
 
 | やりたいこと | 読むところ |
 | --- | --- |
-| 3.3.0 を入れる・3.2.0 から更新する | [インストールと更新](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/install.md)（mise・Cargo・アーカイブ） |
+| 公開版 3.4.0 を入れる・旧版から更新する | [インストールと更新](docs/install.md)（mise・Cargo・アーカイブ） |
 | ログインせずにまず試す | 下の「すぐ試す」・[ABC081 B の練習](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/practice.md) |
 | 競技前に公式 Rust と依存を用意する | [競技用 Rust の準備](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/rust-environment.md) |
 | 普段はコマンドや TUI で回す | [CLI](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/cli.md)・[TUI](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/tui.md)・[設定](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/settings.md) |
 | ブラウザー拡張を使う・提出前に確認する | [ブラウザー連携と提出](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/browser.md) |
 | 途中で詰まった | [症状から探す](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/troubleshooting.md) |
 
+mise で `github:rebuildup/ac` や `github:rebuildup/atc` の `latest` を使っている場合は、[作業場だけを更新する手順](docs/install.md#mise-は作業場の設定だけを更新する)で公開版 `3.4.0` を明示します。作業場とコンテストの両方で通常起動と `mise exec` が同じ版になるまで、拡張は書き出し直さないでください。
+
 ## すぐ試す
 
 空の作業ディレクトリで ABC081 B を試します。ログインも提出も行いません。macOS・Linux のシェルでも Windows の PowerShell でも、以下の操作は同じです。既存の作業場の外で、まだ存在しない `atcoder` を作ります。
 
-Rust と Cargo がなければ [導入手順](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/install.md) で先に準備します。Cargo やアーカイブで atc を入れる場合も先に済ませます。mise を使う場合は、下の `cd` の後にそのディレクトリで版を指定します。
+Rust と Cargo がなければ [導入手順](docs/install.md) で先に準備します。Cargo やアーカイブで atc を入れる場合も先に済ませます。mise を使う場合は、下の `cd` の後にそのディレクトリで版を指定します。
 
 ```sh
 mkdir atcoder
 cd atcoder
 ```
 
-`atc --version` で `atc 3.3.0` を確認してから初期化します。以下の `nvim` は、使い慣れたエディターに置き換えて構いません。
+`atc --version` で `atc 3.4.0` を確認してから初期化します。以下の `nvim` は、使い慣れたエディターに置き換えて構いません。
 
 ```sh
 atc init

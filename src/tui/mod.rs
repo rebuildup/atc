@@ -137,6 +137,15 @@ fn drain_messages(state: &mut AppState, rx: &mpsc::Receiver<UiMsg>) {
         match msg {
             UiMsg::Toast { kind, text } => state.push_toast(kind, text),
             UiMsg::SubmitFailed(err) => submit_feedback(state, &err),
+            UiMsg::SubmitHandoff {
+                message,
+                browser_url,
+            } => {
+                state.overlay = state::Overlay::SubmitFeedback {
+                    message,
+                    browser_url,
+                };
+            }
             UiMsg::SubmitPrepared { request, outcome } => {
                 if matches!(state.overlay, state::Overlay::SubmitPreparing { request: pending, .. } if request == pending)
                 {

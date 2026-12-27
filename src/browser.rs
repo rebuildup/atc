@@ -44,6 +44,30 @@ pub fn login_url(port: u16, token: &str, state_token: &str, ttl_secs: u64, trial
     )
 }
 
+/// Submit-handoff pairing fragment: `atc-handoff=<port>.<token>.<expiresAtMs>`
+/// plus the bare `atc-handoff-trial=<trial>` attempt capability — the
+/// same shape as the login pairing so the extension's fragment parser
+/// is shared. The token is the bridge's `handoff_token`: a
+/// browser-held, TTL-bound loopback capability that can claim exactly
+/// one pending handoff and nothing else (never `/auth/*`, `/state`,
+/// or other trials). It is not a persistent credential.
+#[must_use]
+pub fn handoff_fragment(port: u16, token: &str, expires_ms: u64, trial: &str) -> String {
+    format!("atc-handoff={port}.{token}.{expires_ms}&atc-handoff-trial={trial}")
+}
+
+/// Full submit-handoff URL: the official submit page plus the
+/// pairing fragment. The extension claims the trial, verifies the
+/// form target/language/source, fills the fields, and acks — the
+/// user completes authentication and clicks Submit themselves.
+#[must_use]
+pub fn handoff_url(contest: &str, port: u16, token: &str, expires_ms: u64, trial: &str) -> String {
+    format!(
+        "https://atcoder.jp/contests/{contest}/submit#{}",
+        handoff_fragment(port, token, expires_ms, trial)
+    )
+}
+
 /// Best-effort default-browser name for doctor output.
 #[must_use]
 pub fn detect_browser() -> &'static str {

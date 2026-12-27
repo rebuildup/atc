@@ -107,7 +107,7 @@ help を表示する。
 | `atc get [problem]` | 再取得 | `cases/` サンプルと `problem.json` 制約の更新。`src/<label>.rs`・ユーザーケースは保持。差分があれば変更ファイル一覧 |
 | `atc test [problem] [--case N] [--timeout SEC] [--verbose\|--list]` | ローカルテスト | ファイル名つきの判定一覧と全失敗の入力・期待出力・stdout・stderr・再実行コマンド。単独ケースまたは `--verbose` は成功分も表示し、`--list` は実行・結果更新なしで入出力を表示。contest project 内で `cargo build --bin <label>`。既定 timeout 30 秒 |
 | `atc test [problem] --prepare [--dependencies-only]` | 競技前のビルド準備 | 選択した 1 問題をテストと同じ Cargo 設定でビルド。依存のみを指定した collection では選択済み Rust 環境から生成した一時パッケージをビルド。問題指定時とコンテスト内では `cargo fetch` を実行 |
-| `atc submit [problem] [--language PATTERN]` | 提出と結果確認 | `src/<label>.rs` を提出 → Turnstile が必要なら未送信で停止し公式フォームを案内 → 判定結果(AC/WA/…と実行時間)と結果ページ URL を表示。`--language` 省略時は `.atc/config.json` の `language`、既定 `rust` |
+| `atc submit [problem] [--language PATTERN]` | 提出と結果確認 | `src/<label>.rs` を提出 → Turnstile が必要ならブラウザー handoff で公式フォームを準備(未送信) → 判定結果(AC/WA/…と実行時間)と結果ページ URL を表示。`--language` 省略時は `.atc/config.json` の `language`、既定 `rust` |
 
 - `atc submit` の提出 ID 特定契約(#768): baseline 取得 → POST →
   新規行の特定を `(contest, task)` 単位の OS advisory lock
@@ -477,10 +477,22 @@ Manifest V3 拡張を通常経路、Tampermonkey userscript を上級 fallback
   の pairing で `REVEL_SESSION` を bridge(`/auth/import`)へ POST し、
   atc はそれを HTTP クライアントへ取り込んで AtCoder `/settings` で
   verify してから `.atc/credentials/` に保存する。
-- `atc submit`: 公式フォームが Turnstile を要求する場合は POST 前に
-  未送信として停止する。対象問題の公式ページで利用者が認証し、タスク、
-  Rust の選択、ローカルソースとの一致を確認して明示提出する。
-  復旧案内は秘密を含まない。POST 後に受付結果が判明しない場合は、
+- `atc submit`: 公式フォームが Turnstile を要求する場合は POST せず、
+  ブラウザー handoff(#874)で公式フォームの準備までを行う。CLI/TUI は
+  検証済みの plan(問題・言語・ソース)を bridge の `/submit/handoff`
+  に登録し、公式提出ページを `atc-handoff` fragment 付きで開く。
+  拡張は handoff token のみで claim し(サービス token では
+  claim/ack 不可の least-privilege)、送信者が公式提出ページの
+  top frame であること、`/settings` の署名済みアカウントが期待値と
+  一致することを確認してから、MAIN world でタスク・言語・ソースを
+  記入し、ソースを SHA-256 で読み戻して `filled` を ack する。
+  既存の異なるドラフトは上書きしない(`draft_exists`)。ユーザーは
+  ブラウザーで認証を完了し、選択とソースを確認して自分で Submit を
+  押す。atc は提出ボタンを押さず、POST も再送もしない。結果は
+  `prepared`(フォーム準備済み・未送信)と `not sent`(未送信の失敗)
+  と `unknown`(送信結果不明)を区別する。拡張未更新・bridge 未対応・
+  タイムアウト時は従来どおり未送信の手動復旧案内に落ちる。
+  POST 後に受付結果が判明しない場合は、
   公式の自分の提出一覧を案内し、再送しない。
 - **表示してよい秘密と表示してはいけない秘密の境界**: 表示を許すのは
   loopback 限定・期限付きの pairing URL(fragment)だけである。
@@ -971,6 +983,11 @@ gate の成功と明示承認**であり、人間実機受入の扱い(実施済
   は §11 の merge → tag push → GitHub Release → crates.io
   publish の順で進み、公開物は昇格前には存在しない。したがって
   昇格のゲートにせず、公開工程の完了条件として独立に記録する。
+- mise の公開バイナリ検証では、隔離した作業場の設定で公開対象の
+  明示版を取得し、通常起動と `mise exec` の実行版を記録する。
+  `latest` の解決結果は別に記録し、明示版の結果で代用しない。
+  `latest` が旧版を選んでも公開経過時間の制限を変えず、
+  使用した設定と観測結果を残す。
 - 実機受入の対象フロー: 空ディレクトリ → `mise install` →
   `atc init` → `atc doctor` → `atc login` → `atc join` → `atc test` →
   `atc submit`(実 AtCoder で AC 確認)を人間が無解説で完走。

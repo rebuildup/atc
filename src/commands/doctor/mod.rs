@@ -11,6 +11,7 @@ use crate::browser;
 use crate::commands::emit;
 use crate::error::Result;
 use crate::http::ATCODER_BASE;
+mod binary;
 mod project;
 mod rust;
 use crate::ui::Ui;
@@ -74,7 +75,17 @@ impl Check {
 /// TUI modal renders).
 #[must_use]
 pub(crate) fn diagnose() -> Vec<Check> {
-    let mut checks = env_checks();
+    let mut checks = vec![
+        Check::warn(
+            "scope",
+            "browser extension: unverified; submission readiness: unverified".to_owned(),
+        )
+        .with_data(json!({
+            "browser_extension": "unverified",
+            "submission_readiness": "unverified",
+        })),
+    ];
+    checks.extend(env_checks());
     checks.extend(project::project_checks());
     if let Ok(cwd) = std::env::current_dir() {
         checks.extend(rust::checks(&cwd));
@@ -137,7 +148,7 @@ pub(crate) fn check_rust_override(dir: &Path) -> Result<()> {
 }
 
 fn env_checks() -> Vec<Check> {
-    let mut checks = vec![binary_check()];
+    let mut checks = vec![binary::binary_check()];
     let cargo_ok = push_tool_check(&mut checks, "cargo", &["--version"]);
     push_tool_check(&mut checks, "rustc", &["--version"]);
     if !cargo_ok && let Some(check) = rustup_home_check() {
@@ -188,78 +199,10 @@ fn rustup_home_diagnosis(home: &Path) -> Option<String> {
     ))
 }
 
-fn binary_check() -> Check {
-    match std::env::current_exe() {
-        Ok(exe) => {
-            let path_dirs: Vec<PathBuf> = std::env::var_os("PATH")
-                .map(|path| std::env::split_paths(&path).collect())
-                .unwrap_or_default();
-            let (own_on_path, conflicts) = path_scan(&path_dirs, &exe);
-            let mut detail = format!("{}", exe.display());
-            if own_on_path {
-                detail.push_str(" (on PATH)");
-            } else {
-                detail.push_str(" (not on PATH)");
-            }
-            if !conflicts.is_empty() {
-                detail.push_str(&format!(
-                    "; conflicting `atc` in PATH: {}",
-                    conflicts.join(", ")
-                ));
-                return Check::warn("binary", detail);
-            }
-            if own_on_path {
-                Check::ok("binary", detail)
-            } else {
-                Check::warn("binary", detail)
-            }
-        }
-        Err(e) => Check::fail("binary", format!("cannot locate: {e}")),
-    }
-}
-
-/// Scans `path_dirs` for `atc`-named executables. Returns whether the
-/// running binary itself is on PATH plus every other `atc*` file that
-/// would shadow or be shadowed (on Windows this covers PATHEXT
-/// siblings like `atc.bat`, `atc.cmd`, `atc.ps1`).
-fn path_scan(path_dirs: &[PathBuf], exe: &Path) -> (bool, Vec<String>) {
-    let Some(exe_name) = exe.file_name().and_then(|n| n.to_str()) else {
-        return (false, Vec::new());
-    };
-    let stem = exe_name.split('.').next().unwrap_or(exe_name);
-    // PATHEXT siblings that can shadow `atc.exe` in cmd/PowerShell.
-    let exts: &[&str] = if cfg!(windows) {
-        &["bat", "cmd", "ps1", "com"]
-    } else {
-        &[]
-    };
-    let names: Vec<String> = std::iter::once(exe_name.to_owned())
-        .chain(exts.iter().map(|ext| format!("{stem}.{ext}")))
-        .collect();
-    let mut own_on_path = false;
-    let mut conflicts = Vec::new();
-    for dir in path_dirs {
-        for name in &names {
-            let candidate = dir.join(name);
-            if candidate == exe {
-                own_on_path = true;
-                continue;
-            }
-            if is_executable(&candidate) {
-                conflicts.push(candidate.display().to_string());
-            }
-        }
-    }
-    (own_on_path, conflicts)
-}
-
 #[cfg(unix)]
 fn is_executable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
-    path.is_file()
-        && path
-            .metadata()
-            .is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
+    fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
 }
 
 #[cfg(not(unix))]
@@ -355,46 +298,6 @@ fn without_tool_install(cmd: &mut Command) -> &mut Command {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn path_scan_finds_own_binary_and_conflicts() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let own = dir.path().join("atc");
-        std::fs::write(&own, b"").expect("write own");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-        }
-        let other = dir.path().join("atc-other");
-        std::fs::write(&other, b"").expect("write other");
-        let (own_on_path, conflicts) = path_scan(&[dir.path().to_path_buf()], &own);
-        assert!(own_on_path);
-        // `atc-other` does not match the `atc` name on unix; on Windows
-        // only exact PATHEXT siblings count, so still no conflict.
-        assert_eq!(conflicts, Vec::<String>::new());
-    }
-
-    #[test]
-    fn path_scan_reports_duplicate_atc() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let dir2 = tempfile::tempdir().expect("tempdir2");
-        let own = dir.path().join("atc");
-        let dup = dir2.path().join("atc");
-        for path in [&own, &dup] {
-            std::fs::write(path, b"").expect("write");
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
-                    .expect("chmod");
-            }
-        }
-        let (own_on_path, conflicts) =
-            path_scan(&[dir.path().to_path_buf(), dir2.path().to_path_buf()], &own);
-        assert!(own_on_path);
-        assert_eq!(conflicts, vec![dup.display().to_string()]);
-    }
 
     #[test]
     fn rustup_home_diagnosis_flags_home_without_default() {

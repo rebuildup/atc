@@ -1,6 +1,6 @@
 # atc のインストールと更新
 
-このガイドは atc 3.3.0 向けです。公開状況は [GitHub Releases](https://github.com/rebuildup/atc/releases) と [crates.io の `atcoder-cli`](https://crates.io/crates/atcoder-cli) で確認してください。公開前に試す場合は、下の「公開前に 3.3.0 を試す」を使います。
+このガイドでは公開版の atc 3.4.0 を導入・更新します。配布元は [GitHub Releases](https://github.com/rebuildup/atc/releases) と [crates.io の `atcoder-cli`](https://crates.io/crates/atcoder-cli) です。
 
 ## サンプルを実行するために Rust と Cargo を用意する
 
@@ -16,43 +16,36 @@ rustup run 1.89.0 cargo --version
 
 両方から `1.89.0` と表示されれば、練習用のツールチェーンは準備できています。atc 本体をソースからビルドするための最低バージョンは Rust 1.88 で、競技用の指定とは別です。[競技用 Rust の準備](rust-environment.md) も参照してください。README のエディター例は nvim ですが、導入は必須ではありません。
 
-## 公開後：mise または Cargo で導入する
+## mise または Cargo で導入する
 
-mise を使うなら、競技用の作業ディレクトリで次を実行します。プロジェクトの設定に atc の版が記録されます。
+mise を使う場合は、競技用の作業ディレクトリを作り、下の「mise は作業場の設定だけを更新する」に進みます。初めて導入するときは、旧版の確認を飛ばして設定ファイルを作ります。
 
-```sh
-mise use github:rebuildup/atc@3.3.0
-mise exec -- atc --version
-```
-
-通常のシェルでも `atc --version` が `atc 3.3.0` になることを確認します。違う場合は [PATH と mise の切り分け](troubleshooting.md) を参照してください。
-
-Cargo を使うなら、crates.io に 3.3.0 があることを確認してから実行します。パッケージ名は `atcoder-cli`、実行ファイル名は `atc` です。crates.io の `atc` は別製品です。
+Cargo を使うなら、crates.io に 3.4.0 があることを確認してから実行します。パッケージ名は `atcoder-cli`、実行ファイル名は `atc` です。crates.io の `atc` は別製品です。
 
 ```sh
-cargo install atcoder-cli --version 3.3.0 --locked
+cargo install atcoder-cli --version 3.4.0 --locked
 atc --version
 ```
 
 ## アーカイブは照合してから展開する
 
-公開版は [Releases](https://github.com/rebuildup/atc/releases) の同じリリースから、アーカイブと `SHA256SUMS.txt` を新しい空のダウンロード用ディレクトリに保存します。以下は公開後の v3.3.0 のファイル名です。
+公開版は [Releases](https://github.com/rebuildup/atc/releases) の同じリリースから、アーカイブと `SHA256SUMS.txt` を新しい空のダウンロード用ディレクトリに保存します。以下は v3.4.0 のファイル名です。
 
 | OS・CPU | アーカイブ |
 | --- | --- |
-| macOS Apple Silicon | `atc-v3.3.0-aarch64-apple-darwin.tar.gz` |
-| macOS Intel | `atc-v3.3.0-x86_64-apple-darwin.tar.gz` |
-| Linux x86_64 | `atc-v3.3.0-x86_64-unknown-linux-gnu.tar.gz` |
-| Windows x64 MSVC | `atc-v3.3.0-x86_64-pc-windows-msvc.zip` |
+| macOS Apple Silicon | `atc-v3.4.0-aarch64-apple-darwin.tar.gz` |
+| macOS Intel | `atc-v3.4.0-x86_64-apple-darwin.tar.gz` |
+| Linux x86_64 | `atc-v3.4.0-x86_64-unknown-linux-gnu.tar.gz` |
+| Windows x64 MSVC | `atc-v3.4.0-x86_64-pc-windows-msvc.zip` |
 
-ダウンロードの失敗、該当行の欠落、SHA-256 の不一致があれば、そこで止めます。展開や配置はせず、配布元とファイル名を確認して取り直してください。候補版を使う場合も、候補アーカイブ名と `sums.txt` に置き換えて同じ照合を行います。
+ダウンロードの失敗、該当行の欠落、SHA-256 の不一致があれば、そこで止めます。展開や配置はせず、配布元とファイル名を確認して取り直してください。
 
 ### macOS / Linux
 
 ダウンロード用ディレクトリで実行します。例は Apple Silicon です。Intel Mac や Linux では `archive` の名前を表に合わせます。
 
 ```sh
-archive=atc-v3.3.0-aarch64-apple-darwin.tar.gz
+archive=atc-v3.4.0-aarch64-apple-darwin.tar.gz
 sums=SHA256SUMS.txt
 (
   set -e
@@ -68,7 +61,7 @@ sums=SHA256SUMS.txt
 )
 ```
 
-`OK` と `atc 3.3.0` を確認した後、次は新規導入の例です。すでに同名ファイルがある場合は、置き換える前に下の更新手順を読んでください。`export` はこのシェルだけに効きます。次回も使うなら、普段使うシェルの起動設定で同じディレクトリを PATH に加えます。
+`OK` と `atc 3.4.0` を確認した後、次は新規導入の例です。すでに同名ファイルがある場合は、置き換える前に下の更新手順を読んでください。`export` はこのシェルだけに効きます。次回も使うなら、普段使うシェルの起動設定で同じディレクトリを PATH に加えます。
 
 ```sh
 mkdir -p "$HOME/.local/bin"
@@ -84,7 +77,7 @@ atc --version
 
 ```powershell
 $ErrorActionPreference = 'Stop'
-$archive = 'atc-v3.3.0-x86_64-pc-windows-msvc.zip'
+$archive = 'atc-v3.4.0-x86_64-pc-windows-msvc.zip'
 $sums = 'SHA256SUMS.txt'
 $name = [regex]::Escape($archive)
 $rows = @(Get-Content -LiteralPath $sums | Where-Object { $_ -match "^[0-9a-f]{64}\s+\*?$name$" })
@@ -98,7 +91,7 @@ Expand-Archive -LiteralPath $archive -DestinationPath .\extracted
 .\extracted\atc.exe --version
 ```
 
-`atc 3.3.0` を確認した後、次は新規導入の例です。PATH はこの PowerShell にだけ設定します。次回も使うなら、Windows のユーザー環境変数 `Path` に実在する `$bin` のパスを追加します。
+`atc 3.4.0` を確認した後、次は新規導入の例です。PATH はこの PowerShell にだけ設定します。次回も使うなら、Windows のユーザー環境変数 `Path` に実在する `$bin` のパスを追加します。
 
 ```powershell
 $bin = Join-Path $HOME 'bin'
@@ -109,88 +102,35 @@ Get-Command atc
 atc --version
 ```
 
-## 公開前に 3.3.0 を試す
+## mise は作業場の設定だけを更新する
 
-公開版がまだないときは、[GitHub Actions の候補ビルド](https://github.com/rebuildup/atc/actions/runs/52059656206) を使えます。ソースは `d87deb66f3e67b8be20656256cf810ea017d1a88` です。実行ファイルの表示は `atc 3.3.0` ですが、公式のリリース配布物ではありません。GitHub にサインイン済みのブラウザーなら実行ページの「Artifacts」から対象を一つ選べます。GitHub CLI が認証済みなら、下のコマンドで対象を一つ取得します。AtCoder へのログインは不要です。
+`github:rebuildup/ac` と `github:rebuildup/atc` のどちらで `latest` を使っていても、更新先は `github:rebuildup/atc@3.4.0` です。`latest` の解決結果はキャッシュや公開からの経過時間などの設定によって変わります。更新のために公開経過時間の制限を緩める必要はありません。
 
-### macOS Apple Silicon の候補を確認する
-
-空のダウンロード用ディレクトリで実行します。Intel Mac なら `aarch64-apple-darwin` の 2 箇所を `x86_64-apple-darwin`、Linux x86_64 なら `x86_64-unknown-linux-gnu` に置き換えます。
+1. 既存の作業場（`.atc/` があるディレクトリ）を開きます。更新前に `mise config ls`、`atc --version`、`mise exec -- atc --version` を実行し、参照している設定ファイルと版を控えます。実行ファイルの候補一覧は Windows なら `Get-Command atc -All`、macOS / Linux なら `type -a atc`（`sh` では `command -v atc`）で確認できます。
+2. その作業場に通常の `mise.toml` を用意します。なければエディターで新規作成し、`[tools]` を 1 行書いて保存します。既存のファイルなら、`github:rebuildup/ac` の指定だけを削除します。新名の `latest` は次のコマンドで置き換わります。atc 以外のツールや設定は残します。親ディレクトリやホームのファイル、別の場所を指すリンクは編集しません。
+3. `mise use --help` に `--path` があることを確認し、下のコマンドを作業場で実行します。`--path` がなければ停止し、対応する mise を用意してから続けます。`--global` は使いません。
 
 ```sh
-(
-  set -e
-  gh run download 52059656206 -R rebuildup/atc -n atc-candidate-d87deb66f3e67b8be20656256cf810ea017d1a88-aarch64-apple-darwin -D candidate-posix
-  cd candidate-posix
-  archive=atc-d87deb66f3e67b8be20656256cf810ea017d1a88-aarch64-apple-darwin.tar.gz
-  sums=sums.txt
-  line=$(awk -v name="$archive" '$2 == name || $2 == "*" name { print; n++ } END { if (n != 1) exit 1 }' "$sums")
-  if command -v shasum >/dev/null 2>&1; then
-    printf '%s\n' "$line" | shasum -a 256 -c -
-  else
-    printf '%s\n' "$line" | sha256sum -c -
-  fi
-  mkdir extracted
-  tar -xzf "$archive" -C extracted
-  ./extracted/atc --version
-)
+mise use --path ./mise.toml --pin github:rebuildup/atc@3.4.0
 ```
 
-`OK` と `atc 3.3.0` の両方が出たら、同じ端末で次を実行します。候補は展開先から実行するので、すでにある atc を上書きしません。この端末から練習用の作業ディレクトリへ移動してください。
+コマンドに失敗したらここで止めます。成功したら、作業場と既存のコンテストディレクトリの両方で、通常起動と mise 経由の版を確認します。PowerShell と macOS / Linux のシェルで同じコマンドを使えます。`abc081` は手元にあるコンテストに読み替え、新規導入でまだコンテストがなければ作業場だけで確認します。
 
 ```sh
-cd candidate-posix
-export PATH="$PWD/extracted:$PATH"
-command -v atc
 atc --version
-```
-
-### Windows x64 の候補を確認する
-
-空のダウンロード用ディレクトリを開いた PowerShell で実行します。照合するのは GitHub Actions の成果物の中にある ZIP と `sums.txt` です。
-
-ブラウザーで成果物を取得済みなら、まず Actions がダウンロードした外側の ZIP を展開します。ダウンロード用ディレクトリの `candidate-windows` に、内側の `atc-d87deb66f3e67b8be20656256cf810ea017d1a88-x86_64-pc-windows-msvc.zip` と `sums.txt` を置きます。PowerShell は `candidate-windows` の親で開き、下の `$ErrorActionPreference` の行を実行してから、`gh run download` とその直後の `$LASTEXITCODE` の確認を飛ばして `Set-Location .\candidate-windows` から続けます。内側の ZIP は照合が済むまで展開しません。
-
-```powershell
-$ErrorActionPreference = 'Stop'
-gh run download 52059656206 -R rebuildup/atc -n atc-candidate-d87deb66f3e67b8be20656256cf810ea017d1a88-x86_64-pc-windows-msvc -D candidate-windows
-if ($LASTEXITCODE -ne 0) { throw '候補を取得できませんでした。展開しません。' }
-Set-Location .\candidate-windows
-$archive = 'atc-d87deb66f3e67b8be20656256cf810ea017d1a88-x86_64-pc-windows-msvc.zip'
-$sums = 'sums.txt'
-$name = [regex]::Escape($archive)
-$rows = @(Get-Content -LiteralPath $sums | Where-Object { $_ -match "^[0-9a-f]{64}\s+\*?$name$" })
-if ($rows.Count -ne 1) { throw '照合する行が見つからないか、複数あります。展開しません。' }
-$expected = ($rows[0] -split '\s+')[0]
-if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $expected) {
-    throw 'SHA-256 が一致しません。展開しません。'
-}
-New-Item -ItemType Directory -Path .\extracted
-Expand-Archive -LiteralPath $archive -DestinationPath .\extracted
-$version = .\extracted\atc.exe --version
-if ($LASTEXITCODE -ne 0 -or $version -ne 'atc 3.3.0') { throw '候補のバージョンを確認できません。' }
-$env:Path = "$(Resolve-Path .\extracted);$env:Path"
-Get-Command atc
+mise exec -- atc --version
+cd abc081
 atc --version
+mise exec -- atc --version
+cd ..
 ```
 
-`Get-Command atc` が `extracted` 内の `atc.exe` を指していれば、その PowerShell で候補を使えます。既存の atc は上書きしません。同じ PowerShell で練習用の作業ディレクトリへ移動してください。
+**どれか一つでも `atc 3.4.0` にならなければ、拡張を書き出し直さずに止めます。** mise 経由だけが正しい場合は、パス一覧から先に選ばれる旧バイナリやシェルの別名を確認します。mise を有効にした端末を開き直すか、その端末だけで PATH の順序を直します。コンテスト内だけ違う場合は、そのディレクトリで `mise config ls` を実行し、版を上書きする設定がないか確認します。それでも違う場合は [PATH と mise の切り分け](troubleshooting.md) を参照してください。古いファイルの削除やグローバル設定の変更は不要です。
 
-### 成果物を取得できない場合はソースから用意する
+## 更新後は解答と拡張をそれぞれ確認する
 
-成果物の期限が切れている、あるいは GitHub アカウントを使わない場合は、新しいディレクトリにソースを取得して同じ版をビルドできます。Windows ではビルドに MSVC の C++ ツールと Windows SDK が必要です。
+Cargo を使う場合は版を指定して入れ直します。手動配置の場合は旧バイナリを退避し、照合済みの新しいバイナリを使います。どちらも作業場は作り直さず、通常の `atc --version` が `atc 3.4.0` になるまで先に進みません。
 
-```sh
-git clone https://github.com/rebuildup/atc.git atc-3.3.0-source
-cd atc-3.3.0-source
-git checkout --detach d87deb66f3e67b8be20656256cf810ea017d1a88
-cargo build --release --locked
-```
+版がそろったら、作業場で `atc doctor` と、いつもの `atc test <問題>` を実行します。解答・設定・認証はそのままです。既存コンテストの Cargo 設定を変える必要がある場合だけ、[Rust 環境の差分確認](rust-environment.md)を行います。
 
-生成される `target/release/atc`（Windows は `target/release/atc.exe`）を、上と同じように PATH 上の実在するディレクトリへ配置します。別の `atc` と混ざらないように、パスとバージョンの両方を確認してください。
-
-## 3.2.0 から更新しても解答はそのまま使う
-
-作業場は作り直さず、先に旧バイナリの場所とバージョンを控えます。mise は作業場の版指定を更新し、Cargo は版を指定して入れ直します。手動配置なら旧ファイルを退避し、検証済みの新しいバイナリだけを配置します。いずれも `atc --version` が `atc 3.3.0` になってから、既存の作業場で `atc init`、`atc doctor`、いつもの `atc test <問題>` を試します。`init` はない初期ファイルを補い、既存の解答・雛形は上書きしません。
-
-既存コンテストの Cargo 設定はバイナリと一緒には更新されません。変更が必要なときだけ [Rust 環境の差分確認](rust-environment.md) を行ってください。拡張を使う場合は `atc extension` で書き出し直し、[ブラウザー側で再読み込み](browser.md) します。
+拡張を使っている場合は、同じ作業場で `atc extension` を実行します。`.atc/browser-extension/manifest.json` をエディターで開き、`"version": "3.4.0"` を確認します。次にブラウザーの拡張一覧で、すでに読み込んでいる同じ作業場の拡張を再読み込みします。AtCoder のタブも再読み込みし、[拡張のポップアップ](browser.md)に `バージョン 3.4.0` と出ることを確認します。ディスク上の版が合っていても、ブラウザーで有効な版や提出できるかどうかは `doctor` では確認できません。

@@ -25,6 +25,7 @@
 
 mod ensure;
 mod guard;
+mod handoff;
 mod http;
 mod session_routes;
 #[cfg(test)]
@@ -52,6 +53,11 @@ const MAX_BODY_BYTES: usize = 1024 * 1024;
 const LOGIN_TRIAL_TTL_MS: u64 = 15 * 60 * 1000;
 /// Hard cap on live login trials.
 const MAX_LOGIN_TRIALS: usize = 32;
+/// Submit-handoff records expire after this — covers the ~9.5 min
+/// CLI poll window plus browser/extension latency.
+pub(super) const HANDOFF_TTL_MS: u64 = 10 * 60 * 1000;
+/// Hard cap on live handoff records.
+const MAX_HANDOFFS: usize = 32;
 
 /// Drops trials older than [`LOGIN_TRIAL_TTL_MS`]; called under the
 /// import lock by every accessor.
@@ -111,6 +117,8 @@ pub struct Shared {
     pub project: WorkspaceRoot,
     /// Session imported by the extension, epoch-scoped per attempt.
     pub imported: Mutex<ImportSlot>,
+    /// Submit-handoff records keyed by trial id (#874).
+    pub handoffs: Mutex<handoff::HandoffSlot>,
     /// Random per-`Bridge::start` instance id, surfaced on `/health`
     /// so peers can detect an owner change across restarts.
     pub instance: String,
@@ -135,6 +143,7 @@ impl Bridge {
                         port: prev.port,
                         service_token: prev.service_token,
                         state_token: prev.state_token,
+                        handoff_token: prev.handoff_token,
                     },
                 )
             } else {
@@ -161,6 +170,7 @@ impl Bridge {
                         port,
                         service_token: random_token()?,
                         state_token: String::new(),
+                        handoff_token: String::new(),
                     },
                 )
             }
@@ -176,6 +186,7 @@ impl Bridge {
                     port,
                     service_token: random_token()?,
                     state_token: String::new(),
+                    handoff_token: String::new(),
                 },
             )
         };
@@ -185,10 +196,15 @@ impl Bridge {
         if info.state_token.is_empty() {
             info.state_token = random_token()?;
         }
+        // Browser-held handoff capability: same mint-once contract.
+        if info.handoff_token.is_empty() {
+            info.handoff_token = random_token()?;
+        }
         save_bridge(project, &info)?;
         let state = Arc::new(Shared {
             project: project.clone(),
             imported: Mutex::new(ImportSlot::default()),
+            handoffs: Mutex::new(handoff::HandoffSlot::default()),
             instance: random_token()?,
         });
         let shutdown = Arc::new(AtomicBool::new(false));
@@ -196,9 +212,19 @@ impl Bridge {
         let serve_state = Arc::clone(&state);
         let service_token = info.service_token.clone();
         let state_token = info.state_token.clone();
+        let handoff_token = info.handoff_token.clone();
         std::thread::Builder::new()
             .name("atc-bridge".to_owned())
-            .spawn(move || http::serve(listener, serve_state, service_token, state_token, flag))
+            .spawn(move || {
+                http::serve(
+                    listener,
+                    serve_state,
+                    service_token,
+                    state_token,
+                    handoff_token,
+                    flag,
+                );
+            })
             .map_err(|e| AppError::env(format!("cannot start bridge thread: {e}")))?;
         Ok(Self {
             info,
