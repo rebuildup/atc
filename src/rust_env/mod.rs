@@ -20,7 +20,7 @@ mod selection;
 pub(crate) mod update;
 
 pub(crate) use declaration::exact_version;
-pub(crate) use project::{ContestEnv, initialize};
+pub(crate) use project::{ContestEnv, initialize, toolchain_file};
 
 const BUNDLED_LIST_URL: &str =
     "https://img.atcoder.jp/file/language-update/2025-10/language-list.html";

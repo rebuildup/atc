@@ -70,15 +70,12 @@ pub(super) fn render(ui: Ui, report: &TestReport, detail: bool, timeout: Duratio
     for c in report.cases.iter().filter(|c| detail || !c.pass) {
         print_detail(ui, c, timeout);
     }
-    let hidden_stderr = report
+    for case in report
         .cases
         .iter()
         .filter(|c| c.pass && !detail && !c.stderr.is_empty())
-        .count();
-    if hidden_stderr > 0 {
-        println!(
-            "{hidden_stderr} passing case(s) wrote stderr. Use --case N or --verbose to see it."
-        );
+    {
+        println!("PASS with stderr: {}", case.cmd);
     }
     print_skips(ui, &report.skipped);
     let passed = report.cases.iter().filter(|c| c.pass).count();
@@ -100,7 +97,7 @@ pub(super) fn print_rows(ui: Ui, cases: &[CaseReport], spinner: &Spinner) {
         };
         spinner.print_result(&format!(
             "{mark} {}  case {} ({})  {elapsed}",
-            c.problem.display(),
+            c.problem.key(),
             c.case,
             safe_line(&c.input_file)
         ));
@@ -157,7 +154,7 @@ fn print_detail(ui: Ui, c: &CaseReport, timeout: Duration) {
         ui.paint(
             &format!(
                 "{} case {} ({})",
-                c.problem.display(),
+                c.problem.key(),
                 c.case,
                 safe_line(&c.input_file)
             ),
@@ -217,11 +214,7 @@ pub(super) fn list(
                     "case": case, "input_file": input_file, "input": input, "expected": expected, "cmd": cmd,
                 }));
             } else {
-                println!(
-                    "{} case {case} ({})",
-                    problem.display(),
-                    safe_line(&input_file)
-                );
+                println!("{} case {case} ({})", problem.key(), safe_line(&input_file));
                 print_value("input", &input, 20, 180);
                 print_value("expected", &expected, 20, 180);
                 println!("  run: {cmd}");
