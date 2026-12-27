@@ -133,6 +133,7 @@ pub struct AppState {
     /// Per-problem results mirrored from `.atc/results/`, keyed by
     /// the `contest/task` problem key.
     pub results: BTreeMap<String, ProblemResults>,
+    /// Statuses checked during the latest sync for the rail viewport and selection.
     test_statuses: BTreeMap<String, TestStatus>,
     pub confirmation_changed: bool,
     /// `<contest>/src/<label>.rs` mtimes for save-age display, keyed
@@ -144,6 +145,8 @@ pub struct AppState {
     pub scroll: usize,
     /// Problem-rail vertical scroll offset (rows).
     pub rail_scroll: usize,
+    /// Number of problem rows that fit in the last drawn rail.
+    pub rail_rows: usize,
     /// Selection/visible-set changed; loop re-anchors `rail_scroll`.
     pub(crate) rail_anchor_pending: bool,
     /// Sample-case indices expanded by the user (Enter/Space).
@@ -236,6 +239,7 @@ impl AppState {
             detail: None,
             scroll: 0,
             rail_scroll: 0,
+            rail_rows: 0,
             rail_anchor_pending: false,
             expanded_cases: BTreeSet::new(),
             toasts: Vec::new(),

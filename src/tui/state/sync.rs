@@ -98,6 +98,7 @@ impl AppState {
         self.sync_watch();
         self.sync_cache_fetches(project);
         self.sync_follow();
+        self.sync_test_statuses();
         self.sync_detail();
         self.expire_toasts();
     }
@@ -221,7 +222,6 @@ impl AppState {
                     if self.results_mtimes.get(&key) == Some(&mtime) {
                         continue;
                     }
-                    self.test_statuses.remove(&key);
                     self.results.remove(&key);
                     if let Some(results) = activity::read_results(project, &contest, &task)
                         .filter(|r| r.problem == key)
@@ -234,8 +234,6 @@ impl AppState {
         self.results_mtimes = seen;
         self.results
             .retain(|key, _| self.results_mtimes.contains_key(key));
-        self.test_statuses
-            .retain(|key, _| self.results.contains_key(key));
     }
 
     /// Stats every joined problem's `src/<label>.rs` for save ages
@@ -243,23 +241,38 @@ impl AppState {
     /// key.
     fn sync_sources(&mut self) {
         let mut mtimes = BTreeMap::new();
-        let selected = self.selected_entry().map(ProblemRef::key);
         for problem in &self.problems {
-            let key = problem.key();
             if let Ok(mtime) = fs::metadata(problem.source_path()).and_then(|m| m.modified()) {
-                mtimes.insert(key.clone(), mtime);
-            }
-            // Recheck the active problem even on timestamp-preserving saves.
-            if (selected.as_ref() == Some(&key)
-                || self.src_mtimes.get(&key) != mtimes.get(&key)
-                || !self.test_statuses.contains_key(&key))
-                && let Some(test) = self.results.get(&key).and_then(|r| r.test.as_ref())
-            {
-                self.test_statuses.insert(key, test.status(problem, None));
+                mtimes.insert(problem.key(), mtime);
             }
         }
         self.save_jobs.observe(&self.src_mtimes, &mtimes);
         self.src_mtimes = mtimes;
+    }
+
+    // Only the last drawn viewport and inspector can claim a current result.
+    // Newly exposed rows remain unverified until the next sync.
+    fn sync_test_statuses(&mut self) {
+        self.test_statuses.clear();
+        let visible = self.visible_indices();
+        let start = self
+            .rail_scroll
+            .min(visible.len().saturating_sub(self.rail_rows));
+        for index in visible
+            .into_iter()
+            .skip(start)
+            .take(self.rail_rows)
+            .filter(|&i| i != self.selected)
+            .chain(std::iter::once(self.selected))
+        {
+            let Some(problem) = self.problems.get(index) else {
+                continue;
+            };
+            let key = problem.key();
+            if let Some(test) = self.results.get(&key).and_then(|r| r.test.as_ref()) {
+                self.test_statuses.insert(key, test.status(problem, None));
+            }
+        }
     }
 
     /// Auto-follow: the newest event wins — a `src/<label>.rs` save
