@@ -99,7 +99,7 @@ dependencies = [
 
 [[package]]
 name = "atcoder-cli"
-version = "3.4.0"
+version = "3.4.1"
 dependencies = [
  "clap",
  "crossterm 0.28.1",
