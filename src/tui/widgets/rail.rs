@@ -15,6 +15,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
 use crate::activity::ProblemResults;
+use crate::activity::results::TestStatus;
 use crate::tui::layout::{Breakpoint, rail_header_rows};
 use crate::tui::state::AppState;
 use crate::tui::theme::Theme;
@@ -221,11 +222,7 @@ fn test_cell_spans(state: &AppState, key: &str, theme: &Theme) -> Vec<Span<'stat
     let Some(summary) = test_summary(state, key) else {
         return vec![Span::styled(" --       ".to_owned(), theme.muted())];
     };
-    let gauge = if matches!(summary.badge.as_str(), "STALE" | "UNVERIFIED") {
-        String::new()
-    } else {
-        pass_gauge(state, key)
-    };
+    let gauge = pass_gauge(state, key);
     vec![
         pill(&summary.badge, &summary.verdict, theme),
         Span::styled(format!(" {gauge}  "), theme.muted()),
@@ -312,6 +309,14 @@ fn pass_gauge(state: &AppState, key: &str) -> String {
         return String::new();
     };
     let total = test.cases.len();
+    if total == 0
+        || matches!(
+            state.test_status(key),
+            TestStatus::Stale | TestStatus::Unverified
+        )
+    {
+        return String::new();
+    }
     let passed = test.cases.iter().filter(|c| c.pass).count();
     let width = total.min(6);
     let fill = passed.min(width);

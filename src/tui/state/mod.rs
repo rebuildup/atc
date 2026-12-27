@@ -290,6 +290,15 @@ impl AppState {
             TestStatus::Partial => "PARTIAL",
             TestStatus::FullWithPartialRerun => "PASS*",
             TestStatus::Full => "PASS",
+            TestStatus::Failed(_)
+                if self
+                    .results
+                    .get(key)
+                    .and_then(|r| r.test.as_ref())
+                    .is_some_and(|t| t.cases.is_empty()) =>
+            {
+                "UNRUN"
+            }
             TestStatus::Failed(code) => code,
         }
     }
