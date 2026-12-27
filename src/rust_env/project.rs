@@ -117,6 +117,10 @@ impl Settings {
 
 pub(crate) struct ContestEnv(pub(super) PackageFiles);
 
+pub(crate) fn toolchain_file(version: &str) -> String {
+    format!("[toolchain]\nchannel = \"{version}\"\nprofile = \"minimal\"\n")
+}
+
 pub(super) struct PackageFiles {
     pub manifest: DocumentMut,
     pub lockfile: String,
@@ -186,7 +190,7 @@ impl ContestEnv {
         let mut files = PackageFiles {
             manifest: contest,
             lockfile,
-            toolchain: format!("[toolchain]\nchannel = \"{toolchain}\"\nprofile = \"minimal\"\n"),
+            toolchain: toolchain_file(toolchain),
             cargo_config: format!("[build]\nrustflags = [\"--cfg\", \"{}\"]\n", snapshot.cfg),
         };
         if custom {

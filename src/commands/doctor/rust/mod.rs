@@ -11,6 +11,7 @@ use serde_json::json;
 use toml_edit::{DocumentMut, Item};
 
 use crate::error::{AppError, Result, io};
+use crate::state::WorkspaceRoot;
 use crate::workspace::scope::{ScopeKind, resolve_scope};
 use crate::workspace::{boundary, cargo_config, find_root};
 
@@ -84,7 +85,17 @@ pub(super) fn checks(cwd: &Path) -> Vec<Check> {
         ));
         return checks;
     }
-    let result = inspect_tools(directory, &pin);
+    let result = if contest.is_some() {
+        inspect_tools(directory, &pin)
+    } else {
+        match inspect_preparation(&root, &pin) {
+            Ok(result) => result,
+            Err(error) => {
+                checks.push(Check::fail("rust-environment", error.to_string()));
+                return checks;
+            }
+        }
+    };
     let can_probe_cargo = result.failure.is_none() && result.cargo.as_deref() == Some(pin.as_str());
     checks.push(result.check(directory, contest, &pin, &expected.official));
     if contest.is_some() {
@@ -94,6 +105,23 @@ pub(super) fn checks(cwd: &Path) -> Vec<Check> {
         }
     }
     checks
+}
+
+// Probe under the same Cargo/override ancestry as prepare, without resolving
+// dependencies, refreshing the network snapshot or changing rustup defaults.
+fn inspect_preparation(root: &WorkspaceRoot, pin: &str) -> Result<ToolResult> {
+    let cache = root.atc_dir().join("cache");
+    root.check_state_path(&cache)?;
+    fs::create_dir_all(&cache).map_err(|e| io(&cache, e))?;
+    let staging = tempfile::Builder::new()
+        .prefix("doctor-")
+        .tempdir_in(&cache)
+        .map_err(|e| io(&cache, e))?;
+    let package = staging.path().join("package");
+    fs::create_dir(&package).map_err(|e| io(&package, e))?;
+    let path = package.join("rust-toolchain.toml");
+    fs::write(&path, crate::rust_env::toolchain_file(pin)).map_err(|e| io(&path, e))?;
+    Ok(inspect_tools(&package, pin))
 }
 
 /// Resolve aliases without installing a toolchain.
@@ -262,6 +290,9 @@ fn inspect_tools(dir: &Path, requested: &str) -> ToolResult {
                 Some("Cargo compiler wrapper configured; inspect its effective rustc".to_owned());
         }
         Err(err) => result.unverified = Some(err.to_string()),
+    }
+    if let Err(error) = super::check_rust_override(dir) {
+        result.failure = Some(error.to_string());
     }
     result
 }
