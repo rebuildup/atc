@@ -1,0 +1,43 @@
+name: Verify published atcoder-cli 3.3.0 on macOS
+on:
+  push:
+    branches: ["897"]
+permissions: {}
+jobs:
+  registry:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - name: Install the public crate and run ABC081 B without a checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          uname -m
+          rustup toolchain install 1.89.0 --profile minimal
+          rustup toolchain install 1.100.0 --profile minimal
+          rustup default 1.100.0
+          time cargo install atcoder-cli --version 3.3.0 --locked --root "$RUNNER_TEMP/public"
+          export PATH="$RUNNER_TEMP/public/bin:$PATH"
+          test "$(command -v atc)" = "$RUNNER_TEMP/public/bin/atc"
+          atc --version
+          test "$(atc --version)" = "atc 3.3.0"
+          mkdir atcoder
+          cd atcoder
+          atc init
+          printf '%s\n' 'snapshot = "bundled"' 'toolchain = "1.89.0"' 'edition = "2024"' 'dependencies = "none"' > .atc/rust.toml
+          atc doctor
+          atc extension
+          python3 -c 'import json; assert json.load(open(".atc/browser-extension/manifest.json"))["version"]=="3.3.0"'
+          atc test --prepare --dependencies-only
+          atc join abc081_b
+          cat > abc081/src/b.rs <<'RS'
+          fn main() {
+              let text = std::io::read_to_string(std::io::stdin()).unwrap();
+              let n = text.split_whitespace().skip(1)
+                  .map(|s| s.parse::<u32>().unwrap().trailing_zeros()).min().unwrap();
+              println!("{}", n);
+          }
+          RS
+          time atc test abc081/abc081_b | tee result.txt
+          grep -F '3 passed, 0 failed' result.txt
