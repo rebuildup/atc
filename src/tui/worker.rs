@@ -30,6 +30,14 @@ pub enum UiMsg {
     },
     /// Submission stopped or needs an official-page check.
     SubmitFailed(crate::error::AppError),
+    /// Browser handoff prepared the official form — not sent; the
+    /// user completes authentication and submits in the browser.
+    SubmitHandoff {
+        /// Human-readable explanation and next step.
+        message: String,
+        /// Pairing URL the user may open (TTL-bound, loopback-only).
+        browser_url: Option<String>,
+    },
     /// Result of checking the official form before TUI confirmation.
     SubmitPrepared {
         /// Opening action tied to this result.
@@ -194,7 +202,9 @@ pub fn spawn(project: WorkspaceRoot, job: Job, tx: Sender<UiMsg>) {
             match outcome {
                 // Silent jobs (cache fetches) report nothing at all.
                 _ if silent => {}
-                Ok(Ok(())) if job.builds() || matches!(job, Job::RustUpdate { .. }) => {}
+                // Submit jobs report their own outcome inside run_job.
+                Ok(Ok(()))
+                    if job.builds() || matches!(job, Job::RustUpdate { .. } | Job::Submit(_)) => {}
                 Ok(Ok(())) => send(
                     &tx,
                     UiMsg::Toast {
@@ -354,17 +364,7 @@ fn run_job(project: &WorkspaceRoot, job: &Job, tx: &Sender<UiMsg>) -> crate::err
                 },
             );
         }
-        Job::Submit(plan) => {
-            commands::submit::submit_solution(
-                project,
-                &scope,
-                Some(&plan.problem.key()),
-                Some(&plan.requested_language),
-                Some(plan),
-                noop,
-                &|note| forward_note(tx, note),
-            )?;
-        }
+        Job::Submit(plan) => run_submit(project, &scope, plan, &job.label(), tx)?,
         Job::Join { target } => {
             commands::join::join_target(project, target, noop, &|note| forward_note(tx, note))?;
         }
@@ -405,6 +405,52 @@ fn run_job(project: &WorkspaceRoot, job: &Job, tx: &Sender<UiMsg>) -> crate::err
         }
         Job::ResolveHandle => {
             resolve_handle(project);
+        }
+    }
+    Ok(())
+}
+
+/// Runs a confirmed submit plan and reports the outcome: a direct
+/// POST gets the usual success toast, a prepared browser handoff
+/// (#874) opens the feedback modal instead — it is *not* a submission.
+fn run_submit(
+    project: &WorkspaceRoot,
+    scope: &crate::workspace::Scope,
+    plan: &Arc<crate::commands::submit::SubmitPlan>,
+    label: &str,
+    tx: &Sender<UiMsg>,
+) -> crate::error::Result<()> {
+    match commands::submit::submit_solution(
+        project,
+        scope,
+        Some(&plan.problem.key()),
+        Some(&plan.requested_language),
+        Some(plan),
+        &|_| {},
+        &|note| forward_note(tx, note),
+    )? {
+        commands::submit::SubmitOutcome::Submitted(_) => send(
+            tx,
+            UiMsg::Toast {
+                kind: ToastKind::Success,
+                text: format!("{label} finished"),
+            },
+        ),
+        commands::submit::SubmitOutcome::PreparedHandoff(prepared) => {
+            send(
+                tx,
+                UiMsg::SubmitHandoff {
+                    message: format!(
+                        "not sent — prepared in browser: {} as {}\n\
+                         the official form was filled and verified; complete the \
+                         browser authentication, verify the selection and source, \
+                         then click Submit yourself",
+                        prepared.problem.key(),
+                        prepared.language
+                    ),
+                    browser_url: Some(prepared.handoff_url.clone()),
+                },
+            );
         }
     }
     Ok(())

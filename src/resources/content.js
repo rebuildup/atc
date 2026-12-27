@@ -6,6 +6,10 @@
 //  - `atc-login=<port>.<token>.<expiresAtMs>`  one-time session pairing
 //  - `atc-trial=<hex>`                         per-attempt import capability
 //  - `atc-state=<port>.<token>`               read-only `/state` pairing
+//  - `atc-handoff=<port>.<token>.<expiresAtMs>` + `atc-handoff-trial=<hex>`
+//    submit-form handoff pairing (#874): the service worker claims the
+//    trial once, verifies the page/account, fills the official form,
+//    and reports the outcome — the user still submits themselves.
 //
 // Page feedback is deliberately absent: no status element is
 // rendered at all. Auth-operation progress is shown on the tab
@@ -57,6 +61,16 @@ function captureFragments() {
     const state = parseFragment(hash, 'atc-state');
     if (state) {
         send({ type: 'atc-state-pairing', port: state.port, token: state.token });
+    }
+    const handoff = parseFragment(hash, 'atc-handoff');
+    if (handoff) {
+        send({
+            type: 'atc-handoff-pairing',
+            port: handoff.port,
+            token: handoff.token,
+            expiresAt: handoff.expiresAt,
+            trial: parseBareFragment(hash, 'atc-handoff-trial'),
+        });
     }
 }
 

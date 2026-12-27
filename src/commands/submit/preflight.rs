@@ -20,6 +20,10 @@ pub(crate) struct SubmitPlan {
     pub requested_language: String,
     pub test: TestStatus,
     pub warn_on_test: bool,
+    /// The official form requires browser authentication, so the
+    /// submit core takes the handoff path — prepare in the browser,
+    /// never POST (#874).
+    pub requires_browser: bool,
     source: String,
 }
 
@@ -40,13 +44,20 @@ impl SubmitPlan {
     }
 
     pub(super) fn description(&self) -> String {
-        format!(
+        let mut text = format!(
             "submit target: {} · {} · {} (ID {}). {TOOLCHAIN_STATUS}",
             self.problem.key(),
             self.problem.source_path().display(),
             self.language.name,
             self.language.id,
-        )
+        );
+        if self.requires_browser {
+            text.push_str(
+                " · official form requires browser authentication: the browser will be \
+                 prepared but nothing is sent",
+            );
+        }
+        text
     }
 
     pub(super) fn check_source(&self, problem: &ProblemRef, source: &str) -> Result<()> {
@@ -87,6 +98,12 @@ impl SubmitPlan {
 
     pub(super) fn source_len(&self) -> usize {
         self.source.len()
+    }
+
+    /// Verified local source text (read once at plan time; every
+    /// use re-checks it via [`Self::verify_source`]).
+    pub(super) fn source_text(&self) -> &str {
+        &self.source
     }
 
     pub(super) fn current_test_status(&self, root: &WorkspaceRoot) -> TestStatus {
@@ -135,6 +152,7 @@ pub(super) fn plan_for_form(
         requested_language: requested_language.to_owned(),
         test,
         warn_on_test,
+        requires_browser: form.requires_browser,
     })
 }
 
@@ -163,7 +181,9 @@ pub(crate) fn prepare_confirmation(
         &form,
         config.submit_require_pass,
     )?;
-    super::require_direct_form(&plan.problem, &form, Some(&plan.language))?;
+    // A Turnstile-required form is not a pre-check failure: the
+    // submit core takes the browser-handoff path for it, so the TUI
+    // confirmation must let the plan through (#874).
     plan.verify_source()?;
     Ok(plan)
 }
@@ -179,6 +199,7 @@ pub(crate) fn plan_for_fixture(problem: ProblemRef, test: TestStatus) -> SubmitP
         requested_language: "rust".to_owned(),
         test,
         warn_on_test: true,
+        requires_browser: false,
         source: "fn main() {}".to_owned(),
     }
 }

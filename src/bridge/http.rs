@@ -21,6 +21,7 @@ pub(super) fn serve(
     state: Arc<Shared>,
     service_token: String,
     state_token: String,
+    handoff_token: String,
     shutdown: Arc<AtomicBool>,
 ) {
     while !shutdown.load(Ordering::Relaxed) {
@@ -29,8 +30,9 @@ pub(super) fn serve(
                 let state = Arc::clone(&state);
                 let service_token = service_token.clone();
                 let state_token = state_token.clone();
+                let handoff_token = handoff_token.clone();
                 std::thread::spawn(move || {
-                    let _ = handle(stream, &state, &service_token, &state_token);
+                    let _ = handle(stream, &state, &service_token, &state_token, &handoff_token);
                 });
             }
             Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
@@ -46,6 +48,7 @@ fn handle(
     state: &Shared,
     service_token: &str,
     state_token: &str,
+    handoff_token: &str,
 ) -> Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(10))).ok();
     let mut buf = Vec::new();
@@ -98,7 +101,14 @@ fn handle(
     }
     // `path_only` (no query) drives the auth class: `/state?…` must
     // still match the read-only route, not fall through to /auth/*.
-    if !authorized(path_only, query, &headers, service_token, state_token) {
+    if !authorized(
+        path_only,
+        query,
+        &headers,
+        service_token,
+        state_token,
+        handoff_token,
+    ) {
         return write_json(&mut stream, 401, &json!({"error": "unauthorized"}));
     }
 
@@ -124,6 +134,10 @@ fn route(
         ("POST", "/auth/session/ack") => {
             super::session_routes::route_session_ack(state, body, stream)
         }
+        ("POST", "/submit/handoff") => super::handoff::route_create(state, body, stream),
+        ("GET", "/submit/handoff/status") => super::handoff::route_status(query, state, stream),
+        ("POST", "/submit/handoff/claim") => super::handoff::route_claim(state, body, stream),
+        ("POST", "/submit/handoff/ack") => super::handoff::route_ack(state, body, stream),
         _ => write_json(stream, 404, &json!({"error": "not found"})),
     }
 }
@@ -167,6 +181,8 @@ pub(super) fn write_json(stream: &mut TcpStream, status: u16, body: &Value) -> R
         400 => "Bad Request",
         401 => "Unauthorized",
         404 => "Not Found",
+        409 => "Conflict",
+        429 => "Too Many Requests",
         431 => "Request Header Fields Too Large",
         _ => "Error",
     };
