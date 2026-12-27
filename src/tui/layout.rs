@@ -129,6 +129,7 @@ pub struct Rects {
     pub rail: Rect,
     /// Inspector surface (selected problem detail).
     pub inspector: Rect,
+    pub inspector_scroll: usize,
     /// 1-line key-hint footer.
     pub footer: Rect,
     /// Resolved breakpoint (widgets adapt column sets).
@@ -175,6 +176,7 @@ pub fn compute(area: Rect, bp: Breakpoint, jobs_h: u16) -> Rects {
             account_chip: Rect::default(),
             footer_chips: Vec::new(),
             overlay_hits: Vec::new(),
+            inspector_scroll: 0,
         },
         Breakpoint::Narrow => {
             // Stacked: compact problem list on top (35%, 6..=10 rows),
@@ -195,6 +197,7 @@ pub fn compute(area: Rect, bp: Breakpoint, jobs_h: u16) -> Rects {
                 account_chip: Rect::default(),
                 footer_chips: Vec::new(),
                 overlay_hits: Vec::new(),
+                inspector_scroll: 0,
             }
         }
         Breakpoint::Medium | Breakpoint::Wide => {
@@ -224,6 +227,7 @@ pub fn compute(area: Rect, bp: Breakpoint, jobs_h: u16) -> Rects {
                 account_chip: Rect::default(),
                 footer_chips: Vec::new(),
                 overlay_hits: Vec::new(),
+                inspector_scroll: 0,
             }
         }
     }
@@ -263,6 +267,7 @@ impl Rects {
             account_chip: Rect::default(),
             footer_chips: Vec::new(),
             overlay_hits: Vec::new(),
+            inspector_scroll: 0,
         }
     }
 
