@@ -124,6 +124,7 @@ pub fn run() -> Result<()> {
         }
         state.tick += 1;
         rects = draw::render_frame(&mut terminal, &state)?;
+        state.scroll = rects.inspector_scroll;
     }
     drop(guard);
     Ok(())

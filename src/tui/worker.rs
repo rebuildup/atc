@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use crate::commands;
 use crate::commands::submit::SubmitPlan;
+use crate::commands::test::prepare::prepare;
 use crate::state::WorkspaceRoot;
 use crate::tui::state::ToastKind;
 
@@ -326,8 +327,7 @@ fn run_job(project: &WorkspaceRoot, job: &Job, tx: &Sender<UiMsg>) -> crate::err
             } else {
                 scope
             };
-            let result =
-                commands::test::prepare::prepare(&scope, problem.as_deref(), *dependencies_only)?;
+            let result = prepare(&scope, problem.as_deref(), *dependencies_only, |_, _| {})?;
             if !quiet {
                 send(
                     tx,
