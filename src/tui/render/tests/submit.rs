@@ -1,8 +1,9 @@
 //! Submit confirmation and recovery render contracts.
 
 use super::*;
-use crate::activity::results::TestStatus;
+use crate::activity::results::{TestAttempt, TestStatus, fixture_case, record_test};
 use crate::commands::submit::plan_for_fixture;
+use crate::commands::test::engine::Verdict;
 use crate::tui::state::temp_project;
 
 #[test]
@@ -11,9 +12,36 @@ fn a_save_while_confirming_invalidates_the_display_not_the_pinned_plan() {
     let mut state = fixture_state(&["b"]);
     let mut problem = state.problems[0].clone();
     problem.package = project.root.join("abc351");
+    std::fs::create_dir_all(problem.package.join("src")).unwrap();
+    std::fs::write(
+        problem.package.join("Cargo.toml"),
+        "[package]\nname = \"abc351\"\nversion = \"0.1.0\"\n[workspace]\n",
+    )
+    .unwrap();
+    std::fs::write(problem.source_path(), "fn main() {}").unwrap();
+    let cases = problem.cases_dir();
+    std::fs::create_dir_all(&cases).unwrap();
+    std::fs::write(
+        cases.join("problem.json"),
+        serde_json::to_vec(&problem.info).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(cases.join("sample_1.in"), "1\n").unwrap();
+    std::fs::write(cases.join("sample_1.out"), "1\n").unwrap();
+    let pass = fixture_case(&problem, Verdict::Pass, true);
+    record_test(
+        &project,
+        std::slice::from_ref(&pass),
+        &[TestAttempt::begin(&problem, None)],
+    )
+    .unwrap();
     let plan = std::sync::Arc::new(plan_for_fixture(problem.clone(), TestStatus::Full));
     state.overlay = Overlay::SubmitConfirm(plan.clone());
-    std::fs::create_dir_all(problem.package.join("src")).unwrap();
+    state.sync(&project);
+    let (initial, _) = draw(&state, 80, 24);
+    assert!(initial.contains("all cases passed"), "{initial}");
+    println!("{initial}");
+    let running = TestAttempt::begin(&problem, None);
     std::fs::write(problem.source_path(), "fn main() { panic!(); }").unwrap();
     state.sync(&project);
     let (text, _) = draw(&state, 80, 24);
@@ -21,6 +49,15 @@ fn a_save_while_confirming_invalidates_the_display_not_the_pinned_plan() {
     assert!(!text.contains("all cases passed"), "{text}");
     assert_eq!(plan.test, TestStatus::Full);
     println!("{text}");
+    record_test(&project, &[pass], &[running]).unwrap();
+    state.overlay = Overlay::None;
+    state.sync(&project);
+    let (late, _) = draw(&state, 80, 24);
+    assert!(
+        late.contains("STALE") && late.contains("was PASS"),
+        "{late}"
+    );
+    println!("{late}");
 }
 
 #[test]

@@ -117,7 +117,7 @@ fn stale_activity_is_not_live() {
     assert!(!activity_live(&inactive, now_ms()));
 }
 
-fn case(problem: &ProblemRef, verdict: Verdict, pass: bool) -> CaseReport {
+pub(crate) fn case(problem: &ProblemRef, verdict: Verdict, pass: bool) -> CaseReport {
     CaseReport {
         problem: problem.clone(),
         case: 1,

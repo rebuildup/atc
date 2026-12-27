@@ -253,3 +253,5 @@ fn write_results(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::case as fixture_case;
