@@ -2,7 +2,11 @@
 //! bridge, extension, state dir, and the live `AtCoder` probe.
 //! Split from `doctor.rs` to keep each file under the line gate.
 
-use std::path::PathBuf;
+use std::fs::{self, File};
+use std::io::{ErrorKind, Read};
+use std::path::{Path, PathBuf};
+
+use serde_json::json;
 
 use super::Check;
 use crate::http::{AuthState, Client};
@@ -126,15 +130,103 @@ fn config_check(project: &WorkspaceRoot) -> Check {
 }
 
 fn extension_check(project: &WorkspaceRoot) -> Check {
+    const VERSION: &str = env!("CARGO_PKG_VERSION");
     let manifest = project.atc_dir().join("browser-extension/manifest.json");
-    if manifest.is_file() {
-        Check::ok(
-            "extension",
-            "exported under .atc/browser-extension".to_owned(),
-        )
+    let read = if project.check_state_path(&manifest).is_ok() {
+        read_extension_version(&manifest)
     } else {
-        Check::warn("extension", "not exported (run `atc extension`)".to_owned())
+        Err(ExtensionManifest::Invalid)
+    };
+    let (check, status, exported_version) = match read {
+        Ok(version) if version == VERSION => (
+            Check::ok("extension", format!("exported version {version} matches atc")),
+            "matching",
+            Some(version),
+        ),
+        Ok(version) => (
+            Check::warn(
+                "extension",
+                format!("exported version {version} differs from atc {VERSION}; run `atc extension` and reload the same browser entry"),
+            ),
+            "mismatch",
+            Some(version),
+        ),
+        Err(ExtensionManifest::Missing) => (
+            Check::warn("extension", "not exported (run `atc extension`)".to_owned()),
+            "missing",
+            None,
+        ),
+        Err(ExtensionManifest::Invalid) => (
+            Check::warn(
+                "extension",
+                "exported manifest is invalid or unreadable; check .atc/browser-extension for links and permissions, then run `atc extension` and reload".to_owned(),
+            ),
+            "invalid",
+            None,
+        ),
+    };
+    check.with_data(json!({
+        "status": status,
+        "binary_version": VERSION,
+        "exported_version": exported_version,
+    }))
+}
+
+enum ExtensionManifest {
+    Missing,
+    Invalid,
+}
+
+fn read_extension_version(path: &Path) -> std::result::Result<String, ExtensionManifest> {
+    const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
+    #[derive(serde::Deserialize)]
+    struct Manifest {
+        version: String,
     }
+    let metadata = fs::symlink_metadata(path).map_err(|err| {
+        if err.kind() == ErrorKind::NotFound {
+            ExtensionManifest::Missing
+        } else {
+            ExtensionManifest::Invalid
+        }
+    })?;
+    if !metadata.is_file() || metadata.len() > MAX_MANIFEST_BYTES {
+        return Err(ExtensionManifest::Invalid);
+    }
+    let mut bytes = Vec::new();
+    File::open(path)
+        .and_then(|file| file.take(MAX_MANIFEST_BYTES + 1).read_to_end(&mut bytes))
+        .map_err(|_| ExtensionManifest::Invalid)?;
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_MANIFEST_BYTES {
+        return Err(ExtensionManifest::Invalid);
+    }
+    let manifest: Manifest =
+        serde_json::from_slice(&bytes).map_err(|_| ExtensionManifest::Invalid)?;
+    if !valid_extension_version(&manifest.version) {
+        return Err(ExtensionManifest::Invalid);
+    }
+    Ok(manifest.version)
+}
+
+fn valid_extension_version(version: &str) -> bool {
+    let mut count = 0;
+    let mut nonzero = false;
+    for part in version.split('.') {
+        count += 1;
+        if count > 4
+            || part.len() > 5
+            || part.is_empty()
+            || !part.bytes().all(|b| b.is_ascii_digit())
+            || (part.len() > 1 && part.starts_with('0'))
+        {
+            return false;
+        }
+        match part.parse::<u16>() {
+            Ok(value) => nonzero |= value != 0,
+            Err(_) => return false,
+        }
+    }
+    nonzero
 }
 
 fn atc_dir_check(project: &WorkspaceRoot) -> Check {
@@ -166,5 +258,90 @@ fn atcoder_check(project: &WorkspaceRoot) -> Check {
         Ok((AuthState::Authenticated, _)) => Check::ok("atcoder", "session live".to_owned()),
         Ok(_) => Check::warn("atcoder", "session rejected; run `atc login`".to_owned()),
         Err(e) => Check::warn("atcoder", format!("check failed: {e}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extension_check_reports_absent_invalid_drift_and_match() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let project = WorkspaceRoot {
+            root: dir.path().to_path_buf(),
+            atc_dir: dir.path().join(".atc"),
+        };
+        let export = project.atc_dir().join("browser-extension");
+        fs::create_dir_all(&export).expect("export dir");
+        let path = export.join("manifest.json");
+        let missing = extension_check(&project);
+        assert!(missing.warn);
+        assert_eq!(missing.data.expect("data")["status"], "missing");
+
+        for contents in [
+            r#"{"version":"PRIVATE\nauthor"}"#,
+            r#"{"version":340}"#,
+            r#"{"name":"missing version"}"#,
+            r#"{"version":"3.04.0"}"#,
+            r#"{"version":"65536.1"}"#,
+            r#"{"version":"0.0"}"#,
+            r#"{"version":"3.4.0","version":"3.3.0"}"#,
+        ] {
+            fs::write(&path, contents).expect("invalid manifest");
+            let invalid = extension_check(&project);
+            assert!(invalid.warn);
+            assert!(!invalid.detail.contains("PRIVATE"));
+            let data = invalid.data.expect("data");
+            assert_eq!(data["status"], "invalid");
+            assert!(data["exported_version"].is_null());
+        }
+        let oversized = format!(r#"{{"version":"3.3.0","name":"{}"}}"#, "x".repeat(65536));
+        fs::write(&path, oversized).expect("oversized manifest");
+        assert_eq!(
+            extension_check(&project).data.expect("data")["status"],
+            "invalid"
+        );
+
+        let current_version = env!("CARGO_PKG_VERSION");
+        fs::write(&path, r#"{"version":"1.2.3"}"#).expect("old manifest");
+        let mismatch = extension_check(&project);
+        assert!(mismatch.warn);
+        assert!(mismatch.detail.contains("reload"));
+        let data = mismatch.data.expect("data");
+        assert_eq!(data["exported_version"], "1.2.3");
+        assert_eq!(data["binary_version"], current_version);
+        assert_eq!(data["status"], "mismatch");
+
+        fs::write(&path, json!({"version": current_version}).to_string())
+            .expect("current manifest");
+        let matching = extension_check(&project);
+        assert!(matching.ok);
+        assert_eq!(matching.data.expect("data")["status"], "matching");
+    }
+
+    #[test]
+    fn extension_check_refuses_linked_export_directory() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let other = tempfile::tempdir().expect("other");
+        let project = WorkspaceRoot {
+            root: dir.path().to_path_buf(),
+            atc_dir: dir.path().join(".atc"),
+        };
+        fs::create_dir(&project.atc_dir).expect("state dir");
+        let export = project.atc_dir().join("browser-extension");
+        fs::write(other.path().join("manifest.json"), r#"{"version":"1.2.3"}"#)
+            .expect("outside file");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(other.path(), &export).expect("linked export");
+        #[cfg(windows)]
+        crate::workspace::boundary::junction_for_test(&export, other.path());
+        let check = extension_check(&project);
+        assert!(check.warn);
+        let data = check.data.expect("data");
+        assert_eq!(data["status"], "invalid");
+        assert!(data["exported_version"].is_null());
+        #[cfg(windows)]
+        fs::remove_dir(export).expect("unlink junction");
     }
 }
