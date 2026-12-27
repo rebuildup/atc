@@ -63,11 +63,20 @@ atc --json doctor --sync-rust --rust-language-list https://img.atcoder.jp/file/l
 
 ```sh
 atc doctor --inspect-rust --rust-contest abc081
+atc --json doctor --inspect-rust --rust-contest abc081
 ```
 
-`join` や公式同期だけでは既存コンテストの Rust 設定を更新しません。更新したい場合は、公式追従なら先に必要に応じて `atc doctor --sync-rust --rust-contest abc081` を実行します。続いて上の差分確認を行い、内容に同意したら `atc doctor --apply-rust PLAN --rust-contest abc081` の `PLAN` を表示された計画 ID に置き換えて実行します。コンテスト内では `--rust-contest` を省略できます。TUI では対象コンテストを選び、`inspect contest Rust update` で差分を開き、`a` で適用します。差分の確認後に対象ファイルが変わったら、差分確認からやり直してください。
+`join` や公式同期だけでは既存コンテストの Rust 設定を更新しません。更新したい場合は、公式追従なら先に必要に応じて `atc doctor --sync-rust --rust-contest abc081` を実行し、差分を確認します。上の 2 行目は同じ確認を JSON の `status` で読む場合の例です。
 
-`unmanaged` は atc の生成記録がない状態、`modified` は管理ファイルが生成時の記録と一致しない状態です。どちらも自動更新しません。現在の Cargo 設定でテストできるなら、更新は不要です。atc が更新できる場合も `[[bin]]`、解答、問題メタデータとサンプルは保持します。適用後はコンテスト内の `atc doctor` と `atc test` で確かめます。
+| JSON の `status` | テキスト表示 | 次にすること |
+| --- | --- | --- |
+| `current` | `Rust environment is up to date` | 更新は不要です。 |
+| `unmanaged` | `no atc management record` | atc の生成記録がありません。既存の Cargo 設定を残して使います。 |
+| `modified` | `Rust files differ from the generated environment` | 管理ファイルが生成時の記録と一致しません。手で編集していなくても、通常のビルド後に出ることがあります。 |
+
+`modified` なら `Cargo.toml`、`Cargo.lock`、`rust-toolchain.toml`、`.cargo/config.toml` を確認してください。上書きや強制更新はせず、一式を残したままコンテスト内で通常の `atc doctor` と `atc test` を実行します。どちらも通れば、その環境で解答を続けられます。
+
+**差分確認で計画 ID が表示されなければ適用しません。** 適用する場合は内容を確かめてから `atc doctor --apply-rust PLAN --rust-contest abc081` の `PLAN` を表示された計画 ID に置き換えます。コンテスト内では `--rust-contest` を省略できます。TUI では対象コンテストを選び、`inspect contest Rust update` で差分を開き、計画がある場合に `a` で適用します。確認後に対象ファイルが変わったら、差分確認からやり直してください。適用時も `[[bin]]`、解答、問題メタデータとサンプルは保持します。
 
 更新が中断されたら同じコンテストで再度差分を確認します。復旧計画が表示された場合は、その計画 ID を適用すると更新前の構成に戻ります。更新中に別の編集が加わり自動復旧が止まった場合は、対象ファイルを確認してから対応してください。
 

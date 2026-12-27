@@ -31,6 +31,8 @@ atc doctor
 
 `initialized atc workspace` と出たら `.atc/` ができています。`doctor` に `FAIL` があれば先にその行を直します。競技用 Rust 1.89.0 が未導入なら、rustup を入れたシェルで `rustup toolchain install 1.89.0` を実行してください。Windows でリンカーが見つからない場合は [MSVC の準備](docs/troubleshooting.md) を確認します。
 
+空の作業場では、参加済みの問題がない、未ログイン、拡張が未設定などの `warn` が出ても `doctor: all required checks passed` ならこの練習を続けられます。競技用の版は `rust-environment` 行の `requested` と `effective` を見ます。
+
 雛形を試すなら、初回の `join` より前に `nvim .atc/template.rs` を開きます。`gg`、`O` の順に押し、先頭行に `// practice` と入力して、`Esc`、`:wq`、`Enter` で保存します。すでにある解答には、雛形を変えて再度 `join` しても反映されません。
 
 `nvim .atc/rust.toml` を開き、この新しい練習用ディレクトリに限って、次の内容に置き換えます。`ggVG` で全行を選び、`c` で置き換えて `Esc`、`:wq`、`Enter` で保存できます。外部クレートを使わない設定なので、まず短い準備で試せます。競技で公式の全依存を使う場合は [競技用 Rust の準備](docs/rust-environment.md) を参照してください。
@@ -62,17 +64,26 @@ nvim abc081/src/b.rs
 atc test abc081/abc081_b
 ```
 
-以下は同じ判定になった別の解答を TUI で実行した画面の抜粋です。上の CLI コマンドでは結果が端末に表示されます。所要時間は環境によって変わります。ケース 1 は入力 `3` と `8 12 40` に対して期待値 `2`、実出力 `1`。ケース 2 は通り、ケース 3 は期待値 `8` に対して `7` が出ます。
+練習用の誤答を Windows で実行した CLI 出力の抜粋です。ケース 1 は期待値 2 に対して 1、ケース 3 は 8 に対して 7 です。時間や行番号は環境によって変わります。
 
 ```text
-case 1 (sample_1.in)  WA    964ms
-  input: 3
-      8 12 40
+WA abc081/abc081_b  case 1 (sample_1.in)  910ms
+PASS abc081/abc081_b  case 2 (sample_2.in)  903ms
+WA abc081/abc081_b  case 3 (sample_3.in)  902ms
+
+abc081/abc081_b case 1 (sample_1.in)
+  WA: output differs from expected
+  input:
+    3
+    8 12 40
   expected: 2
   stdout: 1
-case 2 (sample_2.in)  PASS    970ms
-  stderr captured · enter/space: expand i/o
-case 3 (sample_3.in)  WA    968ms
+  stderr: [src\b.rs:6:20] n = 2
+  rerun: atc test abc081/abc081_b --case 1
+  full output: atc test abc081/abc081_b --case 1 --json
+
+PASS with stderr: atc test abc081/abc081_b --case 2
+1 passed, 2 failed
 ```
 
 CLI では `atc test abc081/abc081_b --case 2` で成功時の `dbg!` も見られます。直して保存したら `--case 1` で失敗した入力を試し、最後は `--case` を外して `3 passed, 0 failed` を確認します。まだ通らなければ [テストの読み方と復旧](docs/practice.md) を参照してください。

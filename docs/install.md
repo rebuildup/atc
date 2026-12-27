@@ -149,6 +149,8 @@ atc --version
 
 空のダウンロード用ディレクトリを開いた PowerShell で実行します。照合するのは GitHub Actions の成果物の中にある ZIP と `sums.txt` です。
 
+ブラウザーで成果物を取得済みなら、まず Actions がダウンロードした外側の ZIP を展開します。ダウンロード用ディレクトリの `candidate-windows` に、内側の `atc-d87deb66f3e67b8be20656256cf810ea017d1a88-x86_64-pc-windows-msvc.zip` と `sums.txt` を置きます。PowerShell は `candidate-windows` の親で開き、下の `$ErrorActionPreference` の行を実行してから、`gh run download` とその直後の `$LASTEXITCODE` の確認を飛ばして `Set-Location .\candidate-windows` から続けます。内側の ZIP は照合が済むまで展開しません。
+
 ```powershell
 $ErrorActionPreference = 'Stop'
 gh run download 52059656206 -R rebuildup/atc -n atc-candidate-d87deb66f3e67b8be20656256cf810ea017d1a88-x86_64-pc-windows-msvc -D candidate-windows
