@@ -971,6 +971,11 @@ gate の成功と明示承認**であり、人間実機受入の扱い(実施済
   は §11 の merge → tag push → GitHub Release → crates.io
   publish の順で進み、公開物は昇格前には存在しない。したがって
   昇格のゲートにせず、公開工程の完了条件として独立に記録する。
+- mise の公開バイナリ検証では、隔離した作業場の設定で公開対象の
+  明示版を取得し、通常起動と `mise exec` の実行版を記録する。
+  `latest` の解決結果は別に記録し、明示版の結果で代用しない。
+  `latest` が旧版を選んでも公開経過時間の制限を変えず、
+  使用した設定と観測結果を残す。
 - 実機受入の対象フロー: 空ディレクトリ → `mise install` →
   `atc init` → `atc doctor` → `atc login` → `atc join` → `atc test` →
   `atc submit`(実 AtCoder で AC 確認)を人間が無解説で完走。
