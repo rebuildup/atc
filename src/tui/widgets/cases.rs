@@ -8,6 +8,7 @@
 use ratatui::text::{Line, Span};
 
 use crate::activity::CaseResult;
+use crate::activity::results::TestStatus;
 use crate::commands::test::engine;
 use crate::commands::test::report::{preview_line, safe_line};
 use crate::tui::state::{AppState, preview};
@@ -34,11 +35,30 @@ pub(crate) fn render(
     let tl_ms = entry.info.time_limit.as_deref().and_then(parse_tl_ms);
 
     lines.push(section("sample cases", theme));
+    let previous = matches!(
+        state.test_status(&key),
+        TestStatus::Stale | TestStatus::Unverified
+    );
+    if !results.is_empty()
+        && !matches!(
+            state.test_status(&key),
+            TestStatus::Full | TestStatus::Failed(_)
+        )
+    {
+        lines.push(Line::styled(state.test_status(&key).text(), theme.accent()));
+        if previous {
+            lines.push(Line::styled(
+                "Previous run only - t: retest all",
+                theme.accent(),
+            ));
+        }
+    }
     for result in results {
         lines.push(case_header(
             result.case,
             &result.input_file,
             Some(result),
+            previous,
             theme,
         ));
         if !result.pass || state.expanded_cases.contains(&result.case) {
@@ -65,7 +85,7 @@ pub(crate) fn render(
         lines.push(section("other case files", theme));
     }
     for io in unrun {
-        lines.push(case_header(io.case, &io.input_file, None, theme));
+        lines.push(case_header(io.case, &io.input_file, None, false, theme));
         io_block(lines, "input", &io.input, theme);
         io_block(lines, "expected", &io.expected, theme);
     }
@@ -102,6 +122,7 @@ fn case_header(
     case: usize,
     filename: &str,
     result: Option<&CaseResult>,
+    previous: bool,
     theme: &Theme,
 ) -> Line<'static> {
     let mut spans = vec![Span::styled(format!("  case {case} "), theme.secondary())];
@@ -113,7 +134,11 @@ fn case_header(
     }
     match result {
         Some(c) => {
-            spans.push(pill(&c.verdict, &c.verdict, theme));
+            if previous {
+                spans.push(Span::styled(format!("was {}", c.verdict), theme.muted()));
+            } else {
+                spans.push(pill(&c.verdict, &c.verdict, theme));
+            }
             if c.verdict != "CE" {
                 spans.push(Span::styled(
                     format!(" {:>5}ms", c.elapsed_ms),

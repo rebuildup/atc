@@ -25,9 +25,9 @@ pub(crate) fn render(
     state: &AppState,
     theme: &Theme,
     bp: Breakpoint,
-) {
+) -> usize {
     if area.is_empty() {
-        return;
+        return 0;
     }
     let block = Block::default()
         .borders(Borders::ALL)
@@ -37,14 +37,14 @@ pub(crate) fn render(
     let inner = block.inner(area);
     frame.render_widget(block, area);
     if inner.is_empty() {
-        return;
+        return 0;
     }
     if state.problems.is_empty() {
         welcome(frame, inner, state, theme);
-        return;
+        return state.scroll;
     }
     let Some(entry) = state.selected_entry() else {
-        return;
+        return 0;
     };
     let key = entry.key();
     let mut lines: Vec<Line> = Vec::new();
@@ -61,12 +61,51 @@ pub(crate) fn render(
 
     if bp == Breakpoint::UltraCompact {
         compact(frame, inner, state, entry, theme, &lines);
-        return;
+        return state.scroll;
     }
-    let paragraph = Paragraph::new(lines)
-        .wrap(Wrap { trim: false })
-        .scroll((u16::try_from(state.scroll).unwrap_or(u16::MAX), 0));
-    frame.render_widget(paragraph, inner);
+    let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
+    let height = paragraph.line_count(inner.width);
+    let mut body = inner;
+    if height > usize::from(inner.height) && inner.height > 1 {
+        body.height -= 1;
+        let summary = state
+            .results
+            .get(&key)
+            .and_then(|r| r.test.as_ref())
+            .map_or_else(
+                || format!("{} cases", entry.info.samples),
+                |test| {
+                    let failures = test
+                        .cases
+                        .iter()
+                        .filter(|c| !c.pass)
+                        .map(|c| c.case.to_string())
+                        .collect::<Vec<_>>();
+                    let mut text = format!("{} run", test.cases.len());
+                    if !failures.is_empty() {
+                        text.push_str(&format!(" fail:{}", failures.join(",")));
+                    }
+                    text
+                },
+            );
+        let hint = if state.scroll + usize::from(body.height) >= height {
+            "end"
+        } else {
+            "more"
+        };
+        frame.render_widget(
+            Line::styled(format!("Ctrl+D/U {hint} | {summary}"), theme.accent()),
+            Rect::new(inner.x, inner.y + body.height, inner.width, 1),
+        );
+    }
+    let offset = state
+        .scroll
+        .min(height.saturating_sub(usize::from(body.height)));
+    frame.render_widget(
+        paragraph.scroll((u16::try_from(offset).unwrap_or(u16::MAX), 0)),
+        body,
+    );
+    offset
 }
 
 /// Problem header: task id, file chip, constraint chips, action hints.
@@ -92,7 +131,11 @@ fn header_strip(
         spans.push(chip_span(&format!(" ML {ml} "), theme));
     }
     if info.samples > 0 {
-        spans.push(chip_span(&format!(" {} cases ", info.samples), theme));
+        let count = state
+            .detail
+            .as_ref()
+            .map_or(info.samples, |detail| detail.cases.len());
+        spans.push(chip_span(&format!(" {count} cases "), theme));
     }
     spans.extend(adaptive_slot(state, entry, theme));
     lines.push(Line::from(spans));
@@ -244,16 +287,14 @@ fn compact(
     ));
     // Verdict pills row from the rail summary.
     let mut pills = Vec::new();
-    if let Some(t) = state.results.get(&key).and_then(|r| r.test.as_ref()) {
-        let badge = if t.all_pass {
-            "PASS".to_owned()
-        } else {
-            t.cases
-                .iter()
-                .find(|c| !c.pass)
-                .map_or_else(|| "FAIL".to_owned(), |c| c.verdict.clone())
-        };
-        pills.push(pill(&badge, &badge, theme));
+    if state
+        .results
+        .get(&key)
+        .and_then(|r| r.test.as_ref())
+        .is_some()
+    {
+        let badge = state.test_label(&key);
+        pills.push(pill(badge, badge, theme));
     }
     if let Some(s) = state.results.get(&key).and_then(|r| r.submits.last()) {
         pills.push(Span::raw(" "));

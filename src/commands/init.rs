@@ -41,6 +41,10 @@ pub fn run(dir: Option<PathBuf>, json: bool) -> Result<()> {
         println!("  atc doctor          check your setup");
         println!("  atc join abc350_a   start a practice problem without signing in");
         println!("  atc extension      export the browser extension for login");
+        println!("  .atc/template.rs   edit your solution template before joining");
+        println!(
+            "  atc test --prepare --dependencies-only   compile dependencies here before a contest"
+        );
     });
     Ok(())
 }

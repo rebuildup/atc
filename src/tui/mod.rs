@@ -91,6 +91,7 @@ pub fn run() -> Result<()> {
 
     loop {
         drain_messages(&mut state, &rx);
+        state.rail_rows = layout::rail_visible_rows(&rects);
         state.sync(&project);
         if crossterm::event::poll(TICK)
             .map_err(|e| AppError::env(format!("terminal poll failed: {e}")))?
@@ -124,6 +125,7 @@ pub fn run() -> Result<()> {
         }
         state.tick += 1;
         rects = draw::render_frame(&mut terminal, &state)?;
+        state.scroll = rects.inspector_scroll;
     }
     drop(guard);
     Ok(())

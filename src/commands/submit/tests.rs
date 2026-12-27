@@ -169,6 +169,7 @@ fn challenged_form_returns_manual_instructions_without_credentials() {
     assert!(message.starts_with("not sent:"));
     assert!(message.contains("abc350_a"));
     assert!(message.contains("browser selection unverified"));
+    println!("{message}");
     assert_eq!(err.browser_url(), Some(problem.url()));
     for forbidden in [
         "fixture-csrf",
@@ -207,6 +208,8 @@ fn post_once_classifies_success_rejection_and_lost_response_on_loopback() {
                 let error = result.expect_err(text).to_string();
                 assert!(error.contains(text), "{error}");
                 if text == "submit outcome unknown" {
+                    println!("{error}");
+                    assert!(error.contains("check your submissions before retrying"));
                     assert!(error.contains("/contests/abc350/submissions/me"));
                 }
             }
