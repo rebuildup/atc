@@ -176,6 +176,10 @@ pub struct Spinner {
 }
 
 impl Spinner {
+    pub(crate) fn active(&self) -> bool {
+        self.active
+    }
+
     fn start(motion: bool, phase: String) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let shared_phase = Arc::new(Mutex::new(phase));
