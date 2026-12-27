@@ -4,18 +4,18 @@ atc は、AtCoder の Rust 解答をターミナルで試すためのツール�
 
 | やりたいこと | 読むところ |
 | --- | --- |
-| 3.3.0 を入れる・3.2.0 から更新する | [インストールと更新](docs/install.md)（mise・Cargo・アーカイブ） |
-| ログインせずにまず試す | 下の「すぐ試す」・[ABC081 B の練習](docs/practice.md) |
-| 競技前に公式 Rust と依存を用意する | [競技用 Rust の準備](docs/rust-environment.md) |
-| 普段はコマンドや TUI で回す | [CLI](docs/cli.md)・[TUI](docs/tui.md)・[設定](docs/settings.md) |
-| ブラウザー拡張を使う・提出前に確認する | [ブラウザー連携と提出](docs/browser.md) |
-| 途中で詰まった | [症状から探す](docs/troubleshooting.md) |
+| 3.3.0 を入れる・3.2.0 から更新する | [インストールと更新](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/install.md)（mise・Cargo・アーカイブ） |
+| ログインせずにまず試す | 下の「すぐ試す」・[ABC081 B の練習](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/practice.md) |
+| 競技前に公式 Rust と依存を用意する | [競技用 Rust の準備](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/rust-environment.md) |
+| 普段はコマンドや TUI で回す | [CLI](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/cli.md)・[TUI](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/tui.md)・[設定](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/settings.md) |
+| ブラウザー拡張を使う・提出前に確認する | [ブラウザー連携と提出](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/browser.md) |
+| 途中で詰まった | [症状から探す](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/troubleshooting.md) |
 
 ## すぐ試す
 
 空の作業ディレクトリで ABC081 B を試します。ログインも提出も行いません。macOS・Linux のシェルでも Windows の PowerShell でも、以下の操作は同じです。既存の作業場の外で、まだ存在しない `atcoder` を作ります。
 
-Rust と Cargo がなければ [導入手順](docs/install.md) で先に準備します。Cargo やアーカイブで atc を入れる場合も先に済ませます。mise を使う場合は、下の `cd` の後にそのディレクトリで版を指定します。
+Rust と Cargo がなければ [導入手順](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/install.md) で先に準備します。Cargo やアーカイブで atc を入れる場合も先に済ませます。mise を使う場合は、下の `cd` の後にそのディレクトリで版を指定します。
 
 ```sh
 mkdir atcoder
@@ -29,13 +29,13 @@ atc init
 atc doctor
 ```
 
-`initialized atc workspace` と出たら `.atc/` ができています。`doctor` に `FAIL` があれば先にその行を直します。競技用 Rust 1.89.0 が未導入なら、rustup を入れたシェルで `rustup toolchain install 1.89.0` を実行してください。Windows でリンカーが見つからない場合は [MSVC の準備](docs/troubleshooting.md) を確認します。
+`initialized atc workspace` と出たら `.atc/` ができています。`doctor` に `FAIL` があれば先にその行を直します。競技用 Rust 1.89.0 が未導入なら、rustup を入れたシェルで `rustup toolchain install 1.89.0` を実行してください。Windows でリンカーが見つからない場合は [MSVC の準備](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/troubleshooting.md) を確認します。
 
 空の作業場では、参加済みの問題がない、未ログイン、拡張が未設定などの `warn` が出ても `doctor: all required checks passed` ならこの練習を続けられます。競技用の版は `rust-environment` 行の `requested` と `effective` を見ます。
 
 雛形を試すなら、初回の `join` より前に `nvim .atc/template.rs` を開きます。`gg`、`O` の順に押し、先頭行に `// practice` と入力して、`Esc`、`:wq`、`Enter` で保存します。すでにある解答には、雛形を変えて再度 `join` しても反映されません。
 
-`nvim .atc/rust.toml` を開き、この新しい練習用ディレクトリに限って、次の内容に置き換えます。`ggVG` で全行を選び、`c` で置き換えて `Esc`、`:wq`、`Enter` で保存できます。外部クレートを使わない設定なので、まず短い準備で試せます。競技で公式の全依存を使う場合は [競技用 Rust の準備](docs/rust-environment.md) を参照してください。
+`nvim .atc/rust.toml` を開き、この新しい練習用ディレクトリに限って、次の内容に置き換えます。`ggVG` で全行を選び、`c` で置き換えて `Esc`、`:wq`、`Enter` で保存できます。外部クレートを使わない設定なので、まず短い準備で試せます。競技で公式の全依存を使う場合は [競技用 Rust の準備](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/rust-environment.md) を参照してください。
 
 ```toml
 snapshot = "bundled"
@@ -58,7 +58,7 @@ nvim abc081/src/b.rs
 
 `joined abc081_b` と `1 problem(s) ready` が出たら、`abc081/src/b.rs` が解答、`abc081/cases/b/` がケースの置き場です。雛形を編集した場合は、解答の先頭に `// practice` があることを確認します。
 
-[問題文](https://atcoder.jp/contests/abc081/tasks/abc081_b?lang=ja) を読んで解答を書くか、動作だけ試すなら [練習ページの折りたたみ](docs/practice.md) にある解答を使います。保存後、`atcoder` 直下から実行します。
+[問題文](https://atcoder.jp/contests/abc081/tasks/abc081_b?lang=ja) を読んで解答を書くか、動作だけ試すなら [練習ページの折りたたみ](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/practice.md) にある解答を使います。保存後、`atcoder` 直下から実行します。
 
 ```sh
 atc test abc081/abc081_b
@@ -86,20 +86,20 @@ PASS with stderr: atc test abc081/abc081_b --case 2
 1 passed, 2 failed
 ```
 
-CLI では `atc test abc081/abc081_b --case 2` で成功時の `dbg!` も見られます。直して保存したら `--case 1` で失敗した入力を試し、最後は `--case` を外して `3 passed, 0 failed` を確認します。まだ通らなければ [テストの読み方と復旧](docs/practice.md) を参照してください。
+CLI では `atc test abc081/abc081_b --case 2` で成功時の `dbg!` も見られます。直して保存したら `--case 1` で失敗した入力を試し、最後は `--case` を外して `3 passed, 0 failed` を確認します。まだ通らなければ [テストの読み方と復旧](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/practice.md) を参照してください。
 
 <a id="tui"></a>
 
 ## TUI
 
-同じ `atcoder` を開いた端末をもう一つ用意し、片方で `nvim abc081/src/b.rs`、もう片方で引数なしの `atc` を起動します。`j` / `k` または上下キーで B を選び、`t` でテストします。`Enter` / `Space` で入出力を開き、`Ctrl+D` / `Ctrl+U` で続きを読みます。`q` で終了します。[キーと表示の一覧](docs/tui.md)
+同じ `atcoder` を開いた端末をもう一つ用意し、片方で `nvim abc081/src/b.rs`、もう片方で引数なしの `atc` を起動します。`j` / `k` または上下キーで B を選び、`t` でテストします。`Enter` / `Space` で入出力を開き、`Ctrl+D` / `Ctrl+U` で続きを読みます。`q` で終了します。[キーと表示の一覧](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/tui.md)
 
 ## 2 回目以降
 
-いつもの作業場に戻り、まだ用意していない問題だけ `atc join` で取得します。B を続けるなら、`nvim abc081/src/b.rs` で編集・保存 → `atc test abc081/abc081_b` → 失敗した箇所を直して全件再試験、の繰り返しです。提出する場合は、送る問題・ファイル・言語を [提出前の確認](docs/browser.md) に沿って確かめます。
+いつもの作業場に戻り、まだ用意していない問題だけ `atc join` で取得します。B を続けるなら、`nvim abc081/src/b.rs` で編集・保存 → `atc test abc081/abc081_b` → 失敗した箇所を直して全件再試験、の繰り返しです。提出する場合は、送る問題・ファイル・言語を [提出前の確認](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/browser.md) に沿って確かめます。
 
 ## 開発とライセンス
 
-[ガイド一覧](docs/index.md) · [設計仕様](docs/v2-design.md) · [開発手順](AGENTS.md) · [第三者ライセンス](docs/third-party-licenses.md)
+[ガイド一覧](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/index.md) · [設計仕様](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/v2-design.md) · [開発手順](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/AGENTS.md) · [第三者ライセンス](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/third-party-licenses.md)
 
-ライセンスは [MIT](LICENSE-MIT) または [Apache-2.0](LICENSE-APACHE) です。
+ライセンスは [MIT](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/LICENSE-MIT) または [Apache-2.0](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/LICENSE-APACHE) です。
