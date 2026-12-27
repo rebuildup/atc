@@ -101,6 +101,13 @@ pub(crate) fn render_submit(
         ),
         Line::styled(crate::commands::submit::TOOLCHAIN_STATUS, theme.muted()),
     ];
+    if plan.requires_browser {
+        lines.push(Line::styled(
+            "official form requires browser auth: the browser form is prepared \
+             and verified, but you submit it yourself — nothing is sent by atc",
+            ratatui::style::Style::default().fg(ratatui::style::Color::Yellow),
+        ));
+    }
     let status = plan.test.text();
     if state.confirmation_changed {
         lines.push(Line::styled(
@@ -127,8 +134,13 @@ pub(crate) fn render_submit(
         ));
     }
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), rows[0]);
+    let footer = if plan.requires_browser {
+        "Enter/y: prepare the official form in the browser · Esc/n: cancel"
+    } else {
+        "Enter/y: submit to AtCoder · Esc/n: cancel"
+    };
     frame.render_widget(
-        Paragraph::new("Enter/y: submit to AtCoder · Esc/n: cancel")
+        Paragraph::new(footer)
             .alignment(Alignment::Center)
             .style(theme.muted()),
         rows[1],
