@@ -42,6 +42,15 @@ pub struct BridgeInfo {
     /// fills it on the next start.
     #[serde(default)]
     pub state_token: String,
+    /// Browser-held capability accepted *only* on the submit-handoff
+    /// claim/ack routes. It travels inside the handoff URL fragment —
+    /// never persisted beyond `bridge.json` (0600) — and cannot reach
+    /// `/auth/*` or `/state`, so a leaked fragment can fill one
+    /// pending form attempt but never read state or sessions. Empty
+    /// only in `bridge.json` files written before handoff existed;
+    /// [`crate::bridge::Bridge::start`] fills it on the next start.
+    #[serde(default)]
+    pub handoff_token: String,
 }
 
 /// An atc root located on disk: the directory owning `.atc/`.
@@ -171,15 +180,17 @@ mod tests {
             port: 41000,
             service_token: "tok".to_owned(),
             state_token: "state-tok".to_owned(),
+            handoff_token: "handoff-tok".to_owned(),
         };
         save_bridge(&root, &info).expect("save bridge");
         let loaded = load_bridge(&root).expect("load bridge");
         assert_eq!(loaded.port, 41000);
         assert_eq!(loaded.service_token, "tok");
         assert_eq!(loaded.state_token, "state-tok");
+        assert_eq!(loaded.handoff_token, "handoff-tok");
 
         // `bridge.json` files written before scoped tokens have no
-        // `state_token` key — they must still load.
+        // `state_token`/`handoff_token` keys — they must still load.
         std::fs::write(
             root.bridge_file(),
             r#"{"port":41001,"service_token":"old"}"#,
@@ -187,6 +198,7 @@ mod tests {
         .expect("write legacy bridge.json");
         let legacy = load_bridge(&root).expect("load legacy bridge");
         assert_eq!(legacy.state_token, "");
+        assert_eq!(legacy.handoff_token, "");
     }
 
     #[test]

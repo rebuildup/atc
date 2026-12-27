@@ -1202,6 +1202,395 @@ async function popupState() {
     return { cookieState, statePaired: pairings.length > 0 };
 }
 
+// --- submit handoff (#874) -------------------------------------------------
+//
+// `atc submit` on a Turnstile-protected form registers a trial on the
+// loopback bridge and opens the official submit page with an
+// `atc-handoff` fragment. This worker claims the trial exactly once —
+// the handoff token is a browser-held, TTL-bound capability the
+// bridge accepts only on `/submit/handoff/claim|ack` — verifies the
+// signed-in account against `/settings`, injects the form fill into
+// the MAIN world pinned to the sender document, and acks the outcome.
+// The user completes authentication and clicks Submit themselves:
+// this flow never submits, never retries, and never overwrites an
+// existing draft.
+
+const HANDOFF_FETCH_TIMEOUT_MS = 15000;
+const HANDOFF_MAX_SOURCE = 512 * 1024;
+const HANDOFF_RESULTS = new Set([
+    'filled',
+    'cancelled',
+    'mismatch',
+    'draft_exists',
+    'error',
+]);
+// trial -> 'running' | 'done': in-memory dedupe so a re-sent pairing
+// (hashchange, reload, second tab) cannot double-drive one attempt.
+// The bridge enforces claim-once regardless; this map only saves a
+// round-trip and keeps ack ordering deterministic.
+const handoffRuns = new Map();
+
+function validHandoffPairing(p) {
+    return (
+        p &&
+        Number.isInteger(p.port) &&
+        p.port >= 1 &&
+        p.port <= 65535 &&
+        typeof p.token === 'string' &&
+        /^[0-9a-f]+$/i.test(p.token) &&
+        typeof p.trial === 'string' &&
+        /^[0-9a-f]+$/i.test(p.trial) &&
+        Number.isFinite(p.expiresAt) &&
+        (p.expiresAt === 0 || p.expiresAt > Date.now())
+    );
+}
+
+function validHandoffPayload(p) {
+    return (
+        p &&
+        typeof p === 'object' &&
+        typeof p.contest === 'string' &&
+        /^[A-Za-z0-9_-]+$/.test(p.contest) &&
+        typeof p.task === 'string' &&
+        /^[A-Za-z0-9_-]+$/.test(p.task) &&
+        typeof p.language_id === 'string' &&
+        p.language_id.length > 0 &&
+        p.language_id.length <= 32 &&
+        typeof p.language_name === 'string' &&
+        p.language_name.length > 0 &&
+        p.language_name.length <= 128 &&
+        typeof p.source === 'string' &&
+        p.source.length <= HANDOFF_MAX_SOURCE &&
+        typeof p.source_sha256 === 'string' &&
+        /^[0-9a-f]{64}$/.test(p.source_sha256) &&
+        (p.expected_account === undefined ||
+            p.expected_account === null ||
+            (typeof p.expected_account === 'string' &&
+                /^[A-Za-z0-9_-]+$/.test(p.expected_account)))
+    );
+}
+
+// Claims the trial and returns the payload, or null when the trial
+// is gone/already claimed/unreachable — none of those are ackable
+// (ack requires the Claimed state this claim creates).
+async function claimHandoff(pairing) {
+    try {
+        const response = await fetch(
+            `http://127.0.0.1:${pairing.port}/submit/handoff/claim`,
+            {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${pairing.token}`,
+                },
+                body: JSON.stringify({ trial: pairing.trial }),
+                signal: AbortSignal.timeout(HANDOFF_FETCH_TIMEOUT_MS),
+            }
+        );
+        if (response.status !== 200) {
+            console.warn(
+                `[atc-handoff] claim rejected with HTTP ${response.status}`
+            );
+            return null;
+        }
+        const payload = await response.json().catch(() => null);
+        return validHandoffPayload(payload) ? payload : null;
+    } catch (error) {
+        console.warn('[atc-handoff] claim failed; bridge unreachable', error);
+        return null;
+    }
+}
+
+// Reports the terminal outcome. Best-effort: a lost ack leaves the
+// CLI polling until the bridge TTL, which surfaces as a timeout —
+// never as a false "prepared".
+async function ackHandoff(pairing, outcome) {
+    const result = HANDOFF_RESULTS.has(outcome && outcome.result)
+        ? outcome.result
+        : 'error';
+    const body = { trial: pairing.trial, result };
+    if (typeof outcome.source_sha256 === 'string') {
+        body.source_sha256 = outcome.source_sha256;
+    }
+    if (typeof outcome.detail === 'string' && outcome.detail) {
+        body.detail = outcome.detail.slice(0, 200);
+    }
+    try {
+        await fetch(
+            `http://127.0.0.1:${pairing.port}/submit/handoff/ack`,
+            {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${pairing.token}`,
+                },
+                body: JSON.stringify(body),
+                signal: AbortSignal.timeout(HANDOFF_FETCH_TIMEOUT_MS),
+            }
+        );
+    } catch (error) {
+        console.warn('[atc-handoff] ack failed', error);
+    }
+}
+
+// Account gate, mirroring `account_from_settings` on the Rust side:
+// the first `/users/{name}` link on `/settings` is the signed-in
+// handle. Anonymous sessions are redirected to /login, so a
+// non-/settings landing URL means "not signed in". When the CLI
+// supplied `expected`, the observed handle must match — a wrong
+// account must never receive the fill.
+async function handoffAccountCheck(expected) {
+    let response;
+    try {
+        response = await fetch('https://atcoder.jp/settings', {
+            credentials: 'include',
+            redirect: 'follow',
+            signal: AbortSignal.timeout(HANDOFF_FETCH_TIMEOUT_MS),
+        });
+    } catch {
+        return { ok: false, result: 'error', detail: 'settings check unreachable' };
+    }
+    if (!response.ok) {
+        return { ok: false, result: 'error', detail: `settings check HTTP ${response.status}` };
+    }
+    let finalPath = '';
+    try {
+        finalPath = new URL(response.url).pathname;
+    } catch {
+        return { ok: false, result: 'error', detail: 'settings check bad URL' };
+    }
+    if (finalPath === '/login' || finalPath.startsWith('/login')) {
+        return { ok: false, result: 'mismatch', detail: 'not signed in' };
+    }
+    const html = await response.text().catch(() => '');
+    const match = /href\s*=\s*["'][^"']*\/users\/([A-Za-z0-9_-]+)/.exec(html);
+    const handle = match ? match[1] : null;
+    if (expected) {
+        if (!handle) {
+            return { ok: false, result: 'mismatch', detail: 'account unverifiable' };
+        }
+        if (handle !== expected && handle.toLowerCase() !== expected.toLowerCase()) {
+            return { ok: false, result: 'mismatch', detail: 'signed-in account differs' };
+        }
+    }
+    return { ok: true };
+}
+
+// Serialized into the submit page's MAIN world by
+// chrome.scripting.executeScript — must stay self-contained: no
+// closure references, no chrome.* APIs, no atc globals. Returns a
+// plain `{result, detail?, source_sha256?}` object and never throws
+// page data back. It writes task/language/source and reads the
+// source back (SHA-256) before reporting `filled`; it never touches
+// the submit control, never clicks anything, and refuses to
+// overwrite a non-empty different draft.
+async function atcSubmitHandoffFill(payload) {
+    const out = (result, extra) => Object.assign({ result }, extra || {});
+    const norm = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
+    try {
+        const expectedPath = '/contests/' + payload.contest + '/submit';
+        const path = window.location ? window.location.pathname || '' : '';
+        if (path !== expectedPath && path !== expectedPath + '/') {
+            return out('mismatch', { detail: 'page is not the official submit page' });
+        }
+        const doc = document;
+        const langSelects = Array.from(
+            doc.querySelectorAll("select[name='data.LanguageId']:not([disabled])")
+        );
+        if (langSelects.length !== 1) {
+            return out('mismatch', {
+                detail: 'submit language select missing or ambiguous',
+            });
+        }
+        const form = langSelects[0].closest('form');
+        if (!form) {
+            return out('mismatch', { detail: 'submit form not found' });
+        }
+        // Task control: a contest submit page offers the task select;
+        // a task-bound form may carry a fixed hidden input instead.
+        const taskSelect = form.querySelector(
+            "select[name='data.TaskScreenName']:not([disabled])"
+        );
+        const taskInput = form.querySelector(
+            "input[name='data.TaskScreenName']:not([disabled])"
+        );
+        if (taskSelect) {
+            const matches = Array.from(taskSelect.options || []).filter(
+                (o) => o.value === payload.task
+            );
+            if (matches.length !== 1) {
+                return out('mismatch', { detail: 'task option missing' });
+            }
+            if (taskSelect.value !== payload.task) {
+                taskSelect.value = payload.task;
+                taskSelect.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+        } else if (taskInput) {
+            if (norm(taskInput.value) !== payload.task) {
+                return out('mismatch', { detail: 'fixed task does not match' });
+            }
+        } else {
+            return out('mismatch', { detail: 'task control missing' });
+        }
+        // Language: the official option id must exist and its label
+        // must carry the expected display name.
+        const langSelect = langSelects[0];
+        const langMatches = Array.from(langSelect.options || []).filter(
+            (o) => o.value === payload.language_id
+        );
+        if (langMatches.length !== 1) {
+            return out('mismatch', { detail: 'language option missing' });
+        }
+        if (!norm(langMatches[0].text).includes(norm(payload.language_name))) {
+            return out('mismatch', { detail: 'language option label mismatch' });
+        }
+        if (langSelect.value !== payload.language_id) {
+            langSelect.value = payload.language_id;
+            langSelect.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        // Source: prefer the live Ace editor when the page runs one;
+        // the plain-text textareas are written too so whichever mode
+        // the user submits from carries the same bytes.
+        const aceEditor = (() => {
+            const ace = window.ace;
+            if (!ace) return null;
+            const editors = Array.isArray(ace.editors) ? ace.editors : [];
+            const live = editors.find(
+                (e) => e && e.container && doc.contains(e.container)
+            );
+            if (live) return live;
+            if (typeof ace.edit !== 'function') return null;
+            const root = doc.querySelector('.ace_editor');
+            if (!root) return null;
+            try {
+                const ed = ace.edit(root.parentElement || root);
+                return ed && typeof ed.getValue === 'function' ? ed : null;
+            } catch {
+                return null;
+            }
+        })();
+        const textareas = Array.from(
+            doc.querySelectorAll(
+                "textarea[name='sourceCode'], #sourceCode, #plain-textarea"
+            )
+        );
+        const readCurrent = () => {
+            if (aceEditor) {
+                try {
+                    return aceEditor.getValue();
+                } catch {
+                    // fall through to the textarea
+                }
+            }
+            const ta = textareas.find((t) => typeof t.value === 'string');
+            return ta ? ta.value : '';
+        };
+        const current = readCurrent();
+        if (current !== payload.source && norm(current) !== '') {
+            return out('draft_exists', {
+                detail: 'form already contains different source',
+            });
+        }
+        if (current !== payload.source) {
+            if (aceEditor) {
+                try {
+                    aceEditor.setValue(payload.source, -1);
+                } catch {
+                    return out('error', { detail: 'editor write failed' });
+                }
+            }
+            for (const ta of textareas) {
+                ta.value = payload.source;
+                ta.dispatchEvent(new Event('input', { bubbles: true }));
+                ta.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+        }
+        // Read-back verification: the acked `filled` must describe
+        // bytes that are actually in the form, hashed the same way
+        // the CLI hashed the local source.
+        const written = readCurrent();
+        const digest = await crypto.subtle.digest(
+            'SHA-256',
+            new TextEncoder().encode(written)
+        );
+        const sha = Array.from(new Uint8Array(digest))
+            .map((b) => b.toString(16).padStart(2, '0'))
+            .join('');
+        if (sha !== payload.source_sha256) {
+            return out('error', { detail: 'source read-back mismatch' });
+        }
+        return out('filled', { source_sha256: sha });
+    } catch (error) {
+        return out('error', {
+            detail: `fill failed: ${String(error && error.message ? error.message : error).slice(0, 120)}`,
+        });
+    }
+}
+
+async function runHandoff(pairing, sender) {
+    const payload = await claimHandoff(pairing);
+    if (!payload) {
+        return;
+    }
+    // The pairing fragment can land on any atcoder.jp page (a stale
+    // tab, a copied URL): only the official submit page for *this*
+    // contest may receive the fill, pinned to the exact document
+    // that relayed the fragment.
+    const senderUrl = sender && typeof sender.url === 'string' ? sender.url : '';
+    let senderParsed = null;
+    try {
+        senderParsed = new URL(senderUrl);
+    } catch {
+        senderParsed = null;
+    }
+    const expectedPath = `/contests/${payload.contest}/submit`;
+    const onTarget =
+        senderParsed &&
+        senderParsed.origin === 'https://atcoder.jp' &&
+        (senderParsed.pathname === expectedPath ||
+            senderParsed.pathname === expectedPath + '/') &&
+        sender &&
+        sender.frameId === 0 &&
+        sender.tab &&
+        Number.isInteger(sender.tab.id) &&
+        typeof sender.documentId === 'string' &&
+        sender.documentId.length > 0;
+    let outcome;
+    if (!onTarget) {
+        outcome = {
+            result: 'mismatch',
+            detail: 'handoff URL did not land on the official submit page',
+        };
+    } else {
+        const account = await handoffAccountCheck(payload.expected_account);
+        if (!account.ok) {
+            outcome = { result: account.result, detail: account.detail };
+        } else {
+            try {
+                const results = await chrome.scripting.executeScript({
+                    target: {
+                        tabId: sender.tab.id,
+                        documentIds: [sender.documentId],
+                    },
+                    world: 'MAIN',
+                    func: atcSubmitHandoffFill,
+                    args: [payload],
+                });
+                const result =
+                    results && results[0] ? results[0].result : null;
+                outcome =
+                    result && typeof result === 'object'
+                        ? result
+                        : { result: 'error', detail: 'no fill result' };
+            } catch (error) {
+                console.warn('[atc-handoff] fill injection failed', error);
+                outcome = { result: 'error', detail: 'form injection failed' };
+            }
+        }
+    }
+    await ackHandoff(pairing, outcome);
+}
+
 // --- messages ------------------------------------------------------------
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
@@ -1262,6 +1651,28 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message.type === 'atc-open-tabs') {
         openTaskTabs(message, _sender, sendResponse);
         return true;
+    }
+    if (message.type === 'atc-handoff-pairing') {
+        const port = Number(message.port);
+        const token = typeof message.token === 'string' ? message.token : '';
+        const trial =
+            typeof message.trial === 'string' ? message.trial.toLowerCase() : '';
+        const pairing = {
+            port,
+            token: token.toLowerCase(),
+            trial,
+            expiresAt: Number(message.expiresAt),
+        };
+        if (validHandoffPairing(pairing) && !handoffRuns.has(trial)) {
+            handoffRuns.set(trial, 'running');
+            runHandoff(pairing, _sender)
+                .catch((error) =>
+                    console.warn('[atc-handoff] run failed', error)
+                )
+                .finally(() => handoffRuns.set(trial, 'done'));
+        }
+        sendResponse({ ok: true });
+        return false;
     }
     if (message.type === 'atc-state-pairing') {
         const port = Number(message.port);

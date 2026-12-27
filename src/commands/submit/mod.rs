@@ -1,8 +1,10 @@
 //! `atc submit`: POST the solution to `AtCoder` and poll the judge.
 
+mod handoff;
 mod judge;
 mod preflight;
 
+pub(crate) use handoff::PreparedHandoff;
 #[cfg(test)]
 pub(crate) use preflight::plan_for_fixture;
 pub(crate) use preflight::{SubmitPlan, TOOLCHAIN_STATUS, prepare_confirmation};
@@ -21,9 +23,23 @@ use crate::ui::{Ui, fmt_elapsed};
 use crate::workspace::ProblemRef;
 use crate::workspace::scope::{require_root, scope_here, select_problem};
 
+/// Terminal outcome of [`submit_solution`]. The direct POST path
+/// yields [`SubmitOutcome::Submitted`]; a form that requires browser
+/// authentication yields [`SubmitOutcome::PreparedHandoff`] — the
+/// official form was filled and verified in the browser, but nothing
+/// was submitted (#874).
+#[derive(Debug)]
+pub(crate) enum SubmitOutcome {
+    /// Submission `POST`ed and the judge verdict observed.
+    Submitted(SubmitReport),
+    /// Browser handoff prepared the official form; the user must
+    /// complete authentication and click Submit themselves.
+    PreparedHandoff(PreparedHandoff),
+}
+
 /// Judge polling cap.
 const POLL_TIMEOUT: Duration = Duration::from_secs(600);
-/// Final outcome of [`submit_solution`].
+/// Final outcome of the direct POST path.
 #[derive(Debug)]
 pub(crate) struct SubmitReport {
     /// The submitted problem.
@@ -55,7 +71,7 @@ pub fn run(problem: Option<&str>, language: Option<&str>, json: bool) -> Result<
     let scope = scope_here(&root)?;
     let started = Instant::now();
     let spinner = ui.spinner("fetching submit form");
-    let report = submit_solution(
+    let outcome = submit_solution(
         &root,
         &scope,
         problem,
@@ -70,34 +86,76 @@ pub fn run(problem: Option<&str>, language: Option<&str>, json: bool) -> Result<
     )?;
     spinner.finish();
 
-    let value = json!({
-        "contest": report.problem.contest(),
-        "task": report.problem.task(),
-        "label": report.problem.label,
-        "submission_id": report.submission_id,
-        "language": report.language,
-        "route": report.route,
-        "verdict": report.verdict,
-        "execution_time_ms": report.exec_ms,
-        "elapsed_ms": u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-        "url": report.url,
-    });
-    emit(json, &value, || {
-        println!(
-            "{} {} as {}",
-            ui.ok("submitted"),
-            ui.cyan(&report.problem.display()),
-            report.language
-        );
-        println!("{}", ui.dim(&format!("route: {}", report.route)));
-        let mut line = format!("verdict: {}", ui.verdict(&report.verdict));
-        if let Some(ms) = report.exec_ms {
-            line.push_str(&format!(" ({}ms)", ui.dim(&ms.to_string())));
+    match outcome {
+        SubmitOutcome::Submitted(report) => {
+            let value = json!({
+                "contest": report.problem.contest(),
+                "task": report.problem.task(),
+                "label": report.problem.label,
+                "submission_id": report.submission_id,
+                "language": report.language,
+                "route": report.route,
+                "verdict": report.verdict,
+                "execution_time_ms": report.exec_ms,
+                "elapsed_ms": u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                "url": report.url,
+            });
+            emit(json, &value, || {
+                println!(
+                    "{} {} as {}",
+                    ui.ok("submitted"),
+                    ui.cyan(&report.problem.display()),
+                    report.language
+                );
+                println!("{}", ui.dim(&format!("route: {}", report.route)));
+                let mut line = format!("verdict: {}", ui.verdict(&report.verdict));
+                if let Some(ms) = report.exec_ms {
+                    line.push_str(&format!(" ({}ms)", ui.dim(&ms.to_string())));
+                }
+                line.push_str(&format!(" {}", ui.dim(&fmt_elapsed(report.elapsed))));
+                println!("{line}");
+                println!("{}", ui.link(&report.url, &report.url));
+            });
         }
-        line.push_str(&format!(" {}", ui.dim(&fmt_elapsed(report.elapsed))));
-        println!("{line}");
-        println!("{}", ui.link(&report.url, &report.url));
-    });
+        SubmitOutcome::PreparedHandoff(prepared) => {
+            let value = json!({
+                "status": "prepared",
+                "contest": prepared.problem.contest(),
+                "task": prepared.problem.task(),
+                "label": prepared.problem.label,
+                "language": prepared.language,
+                "sent": false,
+                "elapsed_ms": u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                "url": prepared.url,
+                "handoff_url": prepared.handoff_url,
+            });
+            emit(json, &value, || {
+                println!(
+                    "{} {} as {} — prepared in the browser, NOT sent {}",
+                    ui.ok("handoff"),
+                    ui.cyan(&prepared.problem.display()),
+                    prepared.language,
+                    ui.dim(&fmt_elapsed(prepared.elapsed))
+                );
+                println!(
+                    "{}",
+                    ui.dim(
+                        "the official form was filled and verified; complete the browser \
+                         authentication, verify the selection and source, then click \
+                         Submit yourself"
+                    )
+                );
+                println!("{}", ui.link(&prepared.url, &prepared.url));
+                println!(
+                    "{}",
+                    ui.dim(&format!(
+                        "pairing URL (temporary loopback capability, expires in ~10 min): {}",
+                        prepared.handoff_url
+                    ))
+                );
+            });
+        }
+    }
     Ok(())
 }
 
@@ -116,7 +174,7 @@ pub(crate) fn submit_solution(
     confirmed: Option<&SubmitPlan>,
     phase: &(dyn Fn(&str) + Sync),
     note: &(dyn Fn(&str) + Sync),
-) -> Result<SubmitReport> {
+) -> Result<SubmitOutcome> {
     let problem_key = select_problem(scope, problem).ok().map(|p| p.key());
     // Best-effort: make `.atc/` run state reachable to the paired
     // extension while this command runs — in the shared core so CLI
@@ -140,7 +198,7 @@ pub(crate) fn submit_solution(
         },
     );
     match &result {
-        Ok(report) => {
+        Ok(SubmitOutcome::Submitted(report)) => {
             if let Err(err) = crate::activity::record_submit(root, &report.problem, report) {
                 // Route through `note`, never stderr: TUI workers
                 // share this core and a raw `eprintln!` would corrupt
@@ -148,7 +206,13 @@ pub(crate) fn submit_solution(
                 note(&format!("warning: could not record submit result: {err}"));
             }
         }
-        Err(err) => writer.set_error(&err.to_string()),
+        // A prepared handoff is not a submission: there is no
+        // verdict to record — the activity log already carries the
+        // phase/notice trail from the worker.
+        Ok(SubmitOutcome::PreparedHandoff(_)) | Err(_) => {}
+    }
+    if let Err(err) = &result {
+        writer.set_error(&err.to_string());
     }
     writer.finish();
     result
@@ -163,7 +227,7 @@ fn submit_solution_inner(
     confirmed: Option<&SubmitPlan>,
     phase: &(dyn Fn(&str) + Sync),
     note: &(dyn Fn(&str) + Sync),
-) -> Result<SubmitReport> {
+) -> Result<SubmitOutcome> {
     let started = Instant::now();
     let problem = select_problem(scope, problem).map_err(not_sent)?;
     let config = crate::config::load_config(root);
@@ -189,6 +253,15 @@ fn submit_solution_inner(
     }
     let problem = &plan.problem;
     note(&plan.description());
+    if form.requires_browser {
+        // Turnstile boundary (#874): never POST, never stop at manual
+        // instructions — hand the verified plan to the paired browser
+        // extension, which fills the official form for the user to
+        // authenticate and submit themselves.
+        phase("official form requires browser authentication");
+        let prepared = handoff::run(root, &plan, &client, phase, note)?;
+        return Ok(SubmitOutcome::PreparedHandoff(prepared));
+    }
     require_direct_form(problem, &form, Some(&plan.language))?;
     let route = "atc CLI direct POST".to_owned();
     crate::activity::publish_route(&route);
@@ -250,7 +323,7 @@ fn submit_solution_inner(
         submission_id
     );
 
-    Ok(SubmitReport {
+    Ok(SubmitOutcome::Submitted(SubmitReport {
         problem: plan.problem,
         submission_id,
         language: plan.language.name,
@@ -259,7 +332,7 @@ fn submit_solution_inner(
         exec_ms,
         url,
         elapsed: started.elapsed(),
-    })
+    }))
 }
 
 fn not_sent(err: AppError) -> AppError {
