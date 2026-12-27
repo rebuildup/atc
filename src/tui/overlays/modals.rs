@@ -102,13 +102,29 @@ pub(crate) fn render_submit(
         Line::styled(crate::commands::submit::TOOLCHAIN_STATUS, theme.muted()),
     ];
     let status = plan.test.text();
-    if plan.warn_on_test && !plan.test.passed() {
+    if state.confirmation_changed {
+        lines.push(Line::styled(
+            "UNVERIFIED: source or tests changed. Esc: reopen submit.",
+            theme.accent(),
+        ));
+    } else if plan.warn_on_test && !plan.test.passed() {
         lines.push(Line::styled(
             format!("{status} (submit_require_pass)"),
             ratatui::style::Style::default().fg(ratatui::style::Color::Yellow),
         ));
     } else {
         lines.push(Line::styled(status, theme.secondary()));
+    }
+    if let Some(test) = state
+        .results
+        .get(&plan.problem.key())
+        .and_then(|r| r.test.as_ref())
+    {
+        let passed = test.cases.iter().filter(|c| c.pass).count();
+        lines.push(Line::styled(
+            format!("Previous run: {passed}/{} passed", test.cases.len()),
+            theme.muted(),
+        ));
     }
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), rows[0]);
     frame.render_widget(

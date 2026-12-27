@@ -117,7 +117,7 @@ fn stale_activity_is_not_live() {
     assert!(!activity_live(&inactive, now_ms()));
 }
 
-fn case(problem: &ProblemRef, verdict: Verdict, pass: bool) -> CaseReport {
+pub(crate) fn case(problem: &ProblemRef, verdict: Verdict, pass: bool) -> CaseReport {
     CaseReport {
         problem: problem.clone(),
         case: 1,
@@ -204,6 +204,14 @@ fn provenance_distinguishes_failures_partial_checks_fresh_passes_and_edits() {
     full_second.case = 2;
     run(None, &[case(&a, Verdict::Pass, true), full_second]);
     assert_eq!(status(), TestStatus::Full);
+    let saved_full = read_results(&project, a.contest(), a.task())
+        .unwrap()
+        .test
+        .unwrap();
+    assert_eq!(saved_full.status(&a, None), TestStatus::Full);
+    fs::write(a.source_path(), "fn main() { panic!() }").unwrap();
+    assert_eq!(saved_full.status(&a, None), TestStatus::Stale);
+    fs::write(a.source_path(), source).unwrap();
     assert_eq!(
         submission_test_status(&project, &b, source),
         TestStatus::Unverified

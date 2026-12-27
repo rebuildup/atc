@@ -35,6 +35,10 @@ impl fmt::Debug for SubmitPlan {
 pub(crate) const TOOLCHAIN_STATUS: &str = "Local compiler parity with AtCoder is unverified";
 
 impl SubmitPlan {
+    pub(crate) fn confirmation_changed(&self, root: &WorkspaceRoot) -> bool {
+        self.verify_source().is_err() || self.current_test_status(root) != self.test
+    }
+
     pub(super) fn description(&self) -> String {
         format!(
             "submit target: {} · {} · {} (ID {}). {TOOLCHAIN_STATUS}",

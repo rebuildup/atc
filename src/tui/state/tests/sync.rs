@@ -1,11 +1,13 @@
-//! `sync_profile` cache-mirror tests.
+//! File synchronization tests.
 
 use std::fs;
 
 use super::seed_problem;
+use crate::activity::results::{TestAttempt, fixture_case, record_test};
 use crate::cache::Submission;
+use crate::commands::test::engine::Verdict;
 use crate::state::WorkspaceRoot;
-use crate::tui::state::{fixture_state, temp_project};
+use crate::tui::state::{AppState, Follow, fixture_state, temp_project};
 
 fn seed_submissions(project: &WorkspaceRoot, handle: &str) {
     let dir = crate::cache::cache_dir(project);
@@ -68,4 +70,113 @@ fn detail_reads_uppercase_out_sibling() {
         "2",
         "expected must resolve FOO.OUT for FOO.IN"
     );
+}
+
+fn seed_rail_passes(project: &WorkspaceRoot, rows: usize) -> AppState {
+    for label in ["a", "b", "c"] {
+        let cases = seed_problem(project, "abc351", label);
+        fs::write(cases.join("sample_1.in"), "1\n").unwrap();
+        fs::write(cases.join("sample_1.out"), "1\n").unwrap();
+    }
+    let mut state = fixture_state(&[]);
+    state.rail_rows = rows;
+    state.sync(project);
+    state.select(state.index_of("abc351/abc351_a").unwrap());
+    for problem in &state.problems {
+        record_test(
+            project,
+            &[fixture_case(problem, Verdict::Pass, true)],
+            &[TestAttempt::begin(problem, None)],
+        )
+        .unwrap();
+    }
+    state.sync(project);
+    state
+}
+
+fn assert_rail_labels(state: &AppState, expected: [&str; 3], context: &str) {
+    assert_eq!(state.selected_entry().unwrap().key(), "abc351/abc351_a");
+    assert_eq!(state.follow, Follow::Pin);
+    let labels =
+        ["abc351/abc351_a", "abc351/abc351_b", "abc351/abc351_c"].map(|key| state.test_label(key));
+    assert_eq!(labels, expected, "{context}");
+}
+
+#[test]
+fn nonselected_rail_refreshes_after_case_and_source_changes() {
+    let (_dir, project) = temp_project();
+    let mut state = seed_rail_passes(&project, 3);
+    let current = ["PASS", "PASS", "PASS"];
+    let changed_b = ["PASS", "STALE", "PASS"];
+    assert_rail_labels(&state, current, "initial");
+
+    let cases = project.root.join("abc351/cases/b");
+    for name in ["sample_1.out", "sample_1.in"] {
+        let path = cases.join(name);
+        fs::write(&path, "2\n").unwrap();
+        state.sync(&project);
+        assert_rail_labels(&state, changed_b, name);
+        fs::write(&path, "1\n").unwrap();
+        state.sync(&project);
+        assert_rail_labels(&state, current, "sample restored");
+    }
+
+    for name in ["custom.in", "custom.out"] {
+        fs::write(cases.join(name), "1\n").unwrap();
+    }
+    state.sync(&project);
+    assert_rail_labels(&state, changed_b, "custom pair added");
+    for name in ["custom.in", "custom.out"] {
+        fs::remove_file(cases.join(name)).unwrap();
+    }
+    state.sync(&project);
+    assert_rail_labels(&state, current, "custom pair removed");
+
+    for name in ["sample_1.in", "sample_1.out"] {
+        fs::remove_file(cases.join(name)).unwrap();
+    }
+    state.sync(&project);
+    assert_rail_labels(&state, changed_b, "sample pair removed");
+    for name in ["sample_1.in", "sample_1.out"] {
+        fs::write(cases.join(name), "1\n").unwrap();
+    }
+    state.sync(&project);
+    assert_rail_labels(&state, current, "sample pair restored");
+
+    let source = project.root.join("abc351/src/b.rs");
+    let original = fs::metadata(&source).unwrap();
+    let modified = original.modified().unwrap();
+    fs::write(&source, "fn main (){}\n").unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&source)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    let edited = fs::metadata(&source).unwrap();
+    assert_eq!(edited.len(), original.len());
+    assert_eq!(edited.modified().unwrap(), modified);
+    state.sync(&project);
+    assert_rail_labels(
+        &state,
+        changed_b,
+        "source edited at the same size and mtime",
+    );
+}
+
+#[test]
+fn nonselected_rail_only_verifies_the_viewport_and_selection() {
+    let (_dir, project) = temp_project();
+    let mut state = seed_rail_passes(&project, 2);
+    let top = ["PASS", "PASS", "UNVERIFIED"];
+    assert_rail_labels(&state, top, "C offscreen");
+
+    state.rail_scroll_by(1, 2);
+    assert_rail_labels(&state, top, "C exposed before sync");
+    state.sync(&project);
+    assert_rail_labels(&state, ["PASS", "PASS", "PASS"], "C in viewport");
+
+    state.rail_scroll_by(-1, 2);
+    state.sync(&project);
+    assert_rail_labels(&state, top, "C offscreen again");
 }

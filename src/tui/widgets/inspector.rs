@@ -287,16 +287,14 @@ fn compact(
     ));
     // Verdict pills row from the rail summary.
     let mut pills = Vec::new();
-    if let Some(t) = state.results.get(&key).and_then(|r| r.test.as_ref()) {
-        let badge = if t.all_pass {
-            "PASS".to_owned()
-        } else {
-            t.cases
-                .iter()
-                .find(|c| !c.pass)
-                .map_or_else(|| "FAIL".to_owned(), |c| c.verdict.clone())
-        };
-        pills.push(pill(&badge, &badge, theme));
+    if state
+        .results
+        .get(&key)
+        .and_then(|r| r.test.as_ref())
+        .is_some()
+    {
+        let badge = state.test_label(&key);
+        pills.push(pill(badge, badge, theme));
     }
     if let Some(s) = state.results.get(&key).and_then(|r| r.submits.last()) {
         pills.push(Span::raw(" "));
