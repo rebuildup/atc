@@ -3,6 +3,25 @@
 use super::*;
 use crate::activity::results::TestStatus;
 use crate::commands::submit::plan_for_fixture;
+use crate::tui::state::temp_project;
+
+#[test]
+fn a_save_while_confirming_invalidates_the_display_not_the_pinned_plan() {
+    let (_dir, project) = temp_project();
+    let mut state = fixture_state(&["b"]);
+    let mut problem = state.problems[0].clone();
+    problem.package = project.root.join("abc351");
+    let plan = std::sync::Arc::new(plan_for_fixture(problem.clone(), TestStatus::Full));
+    state.overlay = Overlay::SubmitConfirm(plan.clone());
+    std::fs::create_dir_all(problem.package.join("src")).unwrap();
+    std::fs::write(problem.source_path(), "fn main() { panic!(); }").unwrap();
+    state.sync(&project);
+    let (text, _) = draw(&state, 80, 24);
+    assert!(text.contains("UNVERIFIED"), "{text}");
+    assert!(!text.contains("all cases passed"), "{text}");
+    assert_eq!(plan.test, TestStatus::Full);
+    println!("{text}");
+}
 
 #[test]
 fn confirmation_shows_the_pinned_target_official_language_and_test_failure() {
@@ -37,7 +56,6 @@ fn feedback_shows_the_explicit_official_page_action() {
 
 #[test]
 fn confirmation_dispatches_the_pinned_plan_after_selection_changes() {
-    use crate::tui::state::temp_project;
     use crate::tui::worker::Job;
     use crossterm::event::{KeyCode, KeyEvent};
 
