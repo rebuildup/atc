@@ -312,8 +312,15 @@ function makeHarness({
             listener(message, sender, resolve);
         });
         // runHandoff is fire-and-forget: flush microtasks + the
-        // injected func's promise chain.
+        // injected func's promise chain. The SHA-256 read-back runs
+        // on the libuv threadpool, so a fixed setImmediate count can
+        // expire before the ack fetch is issued on a loaded runner;
+        // yield real time as well.
         for (let i = 0; i < 30; i++) {
+            await new Promise((r) => setImmediate(r));
+        }
+        await new Promise((r) => setTimeout(r, 50));
+        for (let i = 0; i < 10; i++) {
             await new Promise((r) => setImmediate(r));
         }
     }
