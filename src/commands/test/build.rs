@@ -59,23 +59,39 @@ pub(super) fn build_problem(
     }
     crate::commands::doctor::check_rust_override(dir)?;
     let bin = resolve_bin(dir, &problem.label)?;
+    build_solution(root, dir, profile, &bin).map_err(|error| {
+        let source = problem.source_path();
+        let cwd = std::env::current_dir().ok();
+        let path = cwd
+            .as_ref()
+            .and_then(|base| source.strip_prefix(base).ok())
+            .unwrap_or(&source);
+        error.context(&format!(
+            "{} ({})",
+            problem.key(),
+            super::report::safe_line(&path.display().to_string())
+        ))
+    })
+}
+
+fn build_solution(root: &WorkspaceRoot, dir: &Path, profile: &str, bin: &str) -> Result<BuiltBin> {
     let preparation = match Preparation::read(root) {
         Ok(preparation) => preparation,
         Err(err) => {
-            let mut built = build_bin(root, dir, profile, &bin, None, false)?;
+            let mut built = build_bin(root, dir, profile, bin, None, false)?;
             built.preparation_note = Some(format!("cannot use dependency preparation: {err}"));
             return Ok(built);
         }
     };
     let Some(preparation) = preparation else {
-        return build_bin(root, dir, profile, &bin, None, false);
+        return build_bin(root, dir, profile, bin, None, false);
     };
     let destination = preparation.for_test(root, dir)?;
     let mut built = build_bin(
         root,
         dir,
         profile,
-        &bin,
+        bin,
         destination.target_override(),
         false,
     )?;
