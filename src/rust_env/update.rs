@@ -43,6 +43,22 @@ pub(super) fn stamp(files: &mut PackageFiles) -> Result<()> {
 }
 
 fn fingerprint(manifest: &DocumentMut, supporting: [&str; 3]) -> String {
+    fingerprint_with(manifest, supporting, canonical_lock)
+}
+
+/// Records stamped by v3.4.0 hashed the raw Cargo.lock bytes, so a
+/// header-bearing generated lockfile authenticates only under this
+/// legacy form. Accepting it is safe: it still covers every byte, so
+/// any real edit fails both forms.
+fn legacy_fingerprint(manifest: &DocumentMut, supporting: [&str; 3]) -> String {
+    fingerprint_with(manifest, supporting, str::to_owned)
+}
+
+fn fingerprint_with(
+    manifest: &DocumentMut,
+    supporting: [&str; 3],
+    normalize_lock: impl Fn(&str) -> String,
+) -> String {
     let mut manifest = manifest.clone();
     manifest.remove("bin");
     if let Some(package) = manifest["package"].as_table_like_mut()
@@ -57,11 +73,16 @@ fn fingerprint(manifest: &DocumentMut, supporting: [&str; 3]) -> String {
     }
     let manifest = manifest.to_string();
     let [lock, toolchain, config] = supporting;
-    let lock = canonical_lock(lock);
+    let lock = normalize_lock(lock);
     digest(
         [lock.as_str(), toolchain, config, manifest.as_str()]
             .map(|text| sha256(text.replace("\r\n", "\n").as_bytes())),
     )
+}
+
+fn authenticates(manifest: &DocumentMut, supporting: [&str; 3], recorded: &str) -> bool {
+    recorded == fingerprint(manifest, supporting)
+        || recorded == legacy_fingerprint(manifest, supporting)
 }
 
 /// Cargo prepends its generated header comment when it first rewrites
@@ -204,7 +225,8 @@ fn update(
     else {
         return blocked(plan, report);
     };
-    if alternate_config(root, dir)? || fingerprint(&manifest, [lock, toolchain, config]) != recorded
+    if alternate_config(root, dir)?
+        || !authenticates(&manifest, [lock, toolchain, config], recorded)
     {
         return blocked(plan, report);
     }

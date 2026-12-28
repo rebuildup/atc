@@ -1,7 +1,10 @@
 //! The manifest is committed last. Only restore supporting files while
 //! the original manifest still authenticates their generated fingerprint.
+#[cfg(test)]
+use super::fingerprint;
 use super::{
-    Contents, FILES, Report, declaration, digest, fingerprint, invalid, io, marker, publish, sha256,
+    Contents, FILES, Report, authenticates, declaration, digest, invalid, io, marker, publish,
+    sha256,
 };
 use crate::error::Result;
 use std::{fs, path::Path};
@@ -54,7 +57,8 @@ pub(super) fn inspect(
     let [lock, toolchain, config, manifest] = &record.before;
     let doc = declaration::document(manifest, "recovery manifest")?;
     if current[3] != *manifest
-        || marker(&doc) != Some(&fingerprint(&doc, [lock, toolchain, config]))
+        || marker(&doc)
+            .is_none_or(|recorded| !authenticates(&doc, [lock, toolchain, config], recorded))
         || (0..3).any(|i| current[i] != record.before[i] && hashes[i] != record.after[i])
     {
         return Err(invalid(
