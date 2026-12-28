@@ -196,6 +196,16 @@ function makePage({
     // Called inside every crypto.subtle.digest with the hashed text —
     // used to land an edit during the final read-back hash (#935 R2).
     onDigest = null,
+    // Source fields that live in a *different* form on the same page.
+    // Document-wide selectors still match them, but they are not
+    // submit targets and must never be written (#935 form ownership).
+    foreignTextareas = [],
+    // When false the Ace editor's container sits outside the submit
+    // form — it must not be treated as a source control.
+    aceInForm = true,
+    // When false the primary source textarea is not inside the submit
+    // form at all (it counts as a foreign field).
+    formHasSource = true,
 } = {}) {
     const taskSelect =
         taskMode === 'select'
@@ -238,6 +248,32 @@ function makePage({
           }
         : null;
     const aceRoot = useAce ? { parentElement: aceEditor.container } : null;
+    // The submit form owns its source controls: only fields reachable
+    // through form.querySelectorAll / form.contains are writable.
+    form._textareas = formHasSource
+        ? [textarea, ...extraTextareas]
+        : [...extraTextareas];
+    form._aceRoot = aceRoot;
+    form._aceContainer = aceEditor ? aceEditor.container : null;
+    form._aceInForm = aceInForm;
+    form.querySelectorAll = function (sel) {
+        if (sel.includes('select[')) return taskSelect ? [taskSelect] : [];
+        if (sel.includes('input[')) return taskInput ? [taskInput] : [];
+        if (sel.includes('textarea')) return [...this._textareas];
+        if (sel.includes('.ace_editor')) {
+            return this._aceRoot ? [this._aceRoot] : [];
+        }
+        return [];
+    };
+    form.querySelector = function (sel) {
+        if (sel.includes('select[')) return taskSelect;
+        if (sel.includes('input[')) return taskInput;
+        if (sel.includes('.ace_editor')) return this._aceRoot;
+        return null;
+    };
+    form.contains = function (node) {
+        return this._aceInForm && node === this._aceContainer;
+    };
 
     // The body auto-answers the atc confirmation dialog on the next
     // macrotask — the fill function is awaiting it, so the choice
@@ -249,6 +285,7 @@ function makePage({
         taskSelect,
         taskInput,
         langSelect,
+        form,
         textarea,
         aceEditor,
     };
@@ -273,7 +310,11 @@ function makePage({
     };
     const document = {
         _langSelects: [langSelect],
-        _textareas: textareas,
+        // Document-wide queries still see foreign fields — the point
+        // of the ownership fix is that the fill never uses them.
+        _textareas: formHasSource
+            ? [...textareas, ...foreignTextareas]
+            : [...extraTextareas, ...foreignTextareas, textarea],
         _aceRoot: aceRoot,
         _aceContainer: aceEditor ? aceEditor.container : null,
         body,
@@ -735,6 +776,59 @@ test('page-wide key input never approves the draft replacement', async () => {
     assert.equal(page.langSelect.value, '');
 });
 
+test('a same-selector source field in another form is never written', async () => {
+    // #935 form-ownership counterexample 1: the submit form holds an
+    // empty source field while an unrelated form holds another empty
+    // field matching the same selector. Only the in-form field is a
+    // submit target.
+    const foreign = makeElement({ value: '' });
+    const page = makePage({ source: '', foreignTextareas: [foreign] });
+    const h = makeHarness({ page });
+    await h.send(pairingMessage(), SUBMIT_SENDER);
+    assert.equal(h.calls.ack[0].result, 'filled');
+    assert.equal(page.textarea.value, SOURCE);
+    assert.equal(foreign.value, '');
+    assert.equal(page.taskSelect.value, 'abc350_a');
+    assert.equal(page.langSelect.value, '6900');
+});
+
+test('no source control inside the submit form fails closed', async () => {
+    // #935 form-ownership counterexample 2: the submit form has no
+    // source field at all; only a foreign form's empty field matches
+    // the document-wide selector. Nothing may be written anywhere.
+    const foreign = makeElement({ value: '' });
+    const page = makePage({
+        source: '',
+        formHasSource: false,
+        foreignTextareas: [foreign],
+    });
+    const h = makeHarness({ page });
+    await h.send(pairingMessage(), SUBMIT_SENDER);
+    assert.equal(h.calls.ack[0].result, 'mismatch');
+    assert.equal(foreign.value, '');
+    assert.equal(page.textarea.value, '');
+    assert.equal(page.taskSelect.value, '');
+    assert.equal(page.langSelect.value, '');
+});
+
+test('an Ace editor outside the submit form is not a source control', async () => {
+    const foreign = makeElement({ value: '' });
+    const page = makePage({
+        source: '',
+        useAce: true,
+        aceInForm: false,
+        foreignTextareas: [foreign],
+    });
+    const h = makeHarness({ page });
+    await h.send(pairingMessage(), SUBMIT_SENDER);
+    assert.equal(h.calls.ack[0].result, 'filled');
+    // The foreign Ace editor is untouched; the in-form textarea —
+    // the actual submit mirror — receives the payload.
+    assert.equal(page.aceEditor.getValue(), '');
+    assert.equal(page.textarea.value, SOURCE);
+    assert.equal(foreign.value, '');
+});
+
 test('a source edit during task/language preparation is never overwritten', async () => {
     const page = makePage({ source: '' });
     // The task change handler lands a user edit after the draft was
@@ -762,6 +856,7 @@ test('a language change that swaps the source control writes the live element', 
     page.langSelect.onEvent = (ev) => {
         if (ev && ev.type === 'change') {
             page.document._textareas = [liveTextarea];
+            page.form._textareas = [liveTextarea];
         }
     };
     const h = makeHarness({ page });

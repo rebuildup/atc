@@ -1624,30 +1624,43 @@ async function atcSubmitHandoffFill(payload) {
         } else {
             return fail('task control missing or ambiguous');
         }
+        // Source controls must belong to the same submit form as the
+        // task/language controls — a same-selector field in an
+        // unrelated form is never a submit target (#935 re-audit).
+        const inForm = (node) => {
+            try {
+                return (
+                    typeof form.contains === 'function' &&
+                    form.contains(node)
+                );
+            } catch {
+                return false;
+            }
+        };
         const aceEditor = (() => {
             const ace = window.ace;
             if (!ace) return null;
             const editors = Array.isArray(ace.editors) ? ace.editors : [];
             const live = editors.find(
-                (e) =>
-                    e &&
-                    e.container &&
-                    (typeof doc.contains !== 'function' ||
-                        doc.contains(e.container))
+                (e) => e && e.container && inForm(e.container)
             );
             if (live) return live;
             if (typeof ace.edit !== 'function') return null;
-            const root = doc.querySelector('.ace_editor');
-            if (!root) return null;
+            const roots = qsa(form, '.ace_editor');
+            if (roots.length === 0) return null;
             try {
-                const ed = ace.edit(root.parentElement || root);
-                return ed && typeof ed.getValue === 'function' ? ed : null;
+                const ed = ace.edit(roots[0].parentElement || roots[0]);
+                return ed &&
+                    typeof ed.getValue === 'function' &&
+                    (!ed.container || inForm(ed.container))
+                    ? ed
+                    : null;
             } catch {
                 return null;
             }
         })();
         const textareas = qsa(
-            doc,
+            form,
             "textarea[name='sourceCode'], #sourceCode, #plain-textarea"
         ).filter(isLive);
         if (!aceEditor && textareas.length === 0) {
