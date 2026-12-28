@@ -1,5 +1,7 @@
-//! Submit-flow overlay keys: preparing spinner, confirmation,
-//! feedback, and the draft-conflict keep/replace choice (#935).
+//! Submit-flow overlay keys: preparing spinner, confirmation, and
+//! feedback. A different browser draft is decided by the in-page
+//! confirmation on the official submit page — the TUI only reflects
+//! the terminal outcome and never re-runs the submit (#935).
 
 use crossterm::event::{KeyCode, KeyEvent};
 
@@ -29,38 +31,6 @@ pub(super) fn handle(state: &mut AppState, key: KeyEvent) {
                     && let Err(err) = crate::browser::open_url(&url)
                 {
                     state.push_toast(ToastKind::Error, err.to_string());
-                }
-            }
-            _ => {}
-        },
-        Overlay::SubmitDraftChoice { plan, draft_sha256 } => match key.code {
-            KeyCode::Esc | KeyCode::Char('k' | 'n') => {
-                state.overlay = Overlay::SubmitFeedback {
-                    message: format!(
-                        "not sent — the browser draft was left untouched\n\
-                         the submit tab atc opened still holds the existing draft for {} ({}); \
-                         nothing on the official form was changed\n\
-                         press s to submit again and choose replace, or edit the draft in the browser yourself",
-                        plan.problem.key(),
-                        plan.language.name
-                    ),
-                    browser_url: None,
-                };
-            }
-            KeyCode::Char('r' | 'R') => {
-                state.overlay = Overlay::None;
-                match draft_sha256 {
-                    Some(sha) => super::push(
-                        state,
-                        Job::SubmitReplace {
-                            plan,
-                            draft_sha256: sha,
-                        },
-                    ),
-                    None => state.push_toast(
-                        ToastKind::Warn,
-                        "no draft hash was reported; the draft was kept — replace is unavailable",
-                    ),
                 }
             }
             _ => {}

@@ -68,8 +68,10 @@ function makeElement(attrs = {}) {
         value: attrs.value || '',
         options: attrs.options || [],
         listeners: [],
+        onEvent: null,
         dispatchEvent(ev) {
             this.listeners.push(ev && ev.type ? ev.type : String(ev));
+            if (typeof this.onEvent === 'function') this.onEvent(ev);
             return true;
         },
         closest() {
@@ -84,6 +86,92 @@ function makeElement(attrs = {}) {
     };
 }
 
+// --- fake dialog DOM ---------------------------------------------------
+// Just enough surface for the in-page keep/replace/cancel confirmation:
+// createElement nodes with attributes, children, listeners, and a body
+// that auto-answers the dialog so tests stay deterministic.
+
+function makeDomNode(tag = 'div') {
+    return {
+        tagName: String(tag).toUpperCase(),
+        children: [],
+        parentNode: null,
+        style: {},
+        attributes: {},
+        listeners: {},
+        textContent: '',
+        value: '',
+        disabled: false,
+        isConnected: true,
+        setAttribute(key, value) {
+            this.attributes[key] = String(value);
+        },
+        getAttribute(key) {
+            return this.attributes[key];
+        },
+        appendChild(child) {
+            child.parentNode = this;
+            this.children.push(child);
+            return child;
+        },
+        remove() {
+            if (this.parentNode) {
+                const siblings = this.parentNode.children;
+                const at = siblings.indexOf(this);
+                if (at >= 0) siblings.splice(at, 1);
+            }
+            this.isConnected = false;
+        },
+        addEventListener(type, fn) {
+            (this.listeners[type] ||= []).push(fn);
+        },
+        removeEventListener(type, fn) {
+            const fns = this.listeners[type];
+            if (!fns) return;
+            const at = fns.indexOf(fn);
+            if (at >= 0) fns.splice(at, 1);
+        },
+        dispatchEvent(ev) {
+            for (const fn of [...(this.listeners[ev && ev.type] || [])]) {
+                fn(ev);
+            }
+            return true;
+        },
+        click() {
+            this.dispatchEvent({ type: 'click', isTrusted: true });
+        },
+        focus() {},
+    };
+}
+
+function* walkDom(node) {
+    yield node;
+    for (const child of node.children || []) {
+        yield* walkDom(child);
+    }
+}
+
+const CONFIRM_LABELS = {
+    keep: '下書きを残す',
+    replace: '保存済みソースで置き換える',
+    cancel: 'キャンセル',
+};
+
+// Clicks the dialog button matching `choice` (a real trusted click),
+// after an optional page mutation hook — used to simulate a draft
+// edit landing while the confirmation is open.
+function answerDialog(host, choice, before) {
+    if (typeof before === 'function') before();
+    const label = CONFIRM_LABELS[choice];
+    for (const node of walkDom(host)) {
+        if (node.tagName === 'BUTTON' && node.textContent === label) {
+            node.click();
+            return;
+        }
+    }
+    throw new Error(`dialog button not found: ${choice}`);
+}
+
 function makePage({
     task = 'abc350_a',
     taskMode = 'select', // 'select' | 'input' | 'none'
@@ -92,6 +180,13 @@ function makePage({
     source = '',
     useAce = false,
     pathname = '/contests/abc350/submit',
+    // How the in-page draft confirmation is answered: 'keep' (the
+    // safe default), 'replace', 'cancel', or null to leave it open
+    // until the confirmation timeout fires.
+    confirmChoice = 'keep',
+    // Optional page mutation run right before the dialog answer —
+    // simulates a user edit landing while the prompt is open.
+    beforeConfirm = null,
 } = {}) {
     const taskSelect =
         taskMode === 'select'
@@ -134,11 +229,51 @@ function makePage({
         : null;
     const aceRoot = useAce ? { parentElement: aceEditor.container } : null;
 
+    // The body auto-answers the atc confirmation dialog on the next
+    // macrotask — the fill function is awaiting it, so the choice
+    // lands deterministically while the prompt is open.
+    const body = makeDomNode('body');
+    const page = {
+        document: null,
+        window: null,
+        taskSelect,
+        taskInput,
+        langSelect,
+        textarea,
+        aceEditor,
+    };
+    body.appendChild = function (node) {
+        node.parentNode = this;
+        this.children.push(node);
+        if (
+            confirmChoice &&
+            node.getAttribute &&
+            node.getAttribute('role') === 'dialog'
+        ) {
+            setTimeout(
+                () => answerDialog(node, confirmChoice, beforeConfirm && (() => beforeConfirm(page))),
+                0
+            );
+        }
+        return node;
+    };
     const document = {
         _langSelects: [langSelect],
         _textareas: [textarea],
         _aceRoot: aceRoot,
         _aceContainer: aceEditor ? aceEditor.container : null,
+        body,
+        documentElement: body,
+        _keyListeners: [],
+        createElement: (tag) => makeDomNode(tag),
+        addEventListener(type, fn) {
+            this._keyListeners.push({ type, fn });
+        },
+        removeEventListener(type, fn) {
+            this._keyListeners = this._keyListeners.filter(
+                (l) => !(l.type === type && l.fn === fn)
+            );
+        },
         querySelectorAll(sel) {
             if (sel.includes('data.LanguageId')) return this._langSelects;
             if (sel.includes('textarea')) return this._textareas;
@@ -156,15 +291,9 @@ function makePage({
         location: { pathname },
         ace: useAce ? { editors: [aceEditor] } : undefined,
     };
-    return {
-        document,
-        window,
-        taskSelect,
-        taskInput,
-        langSelect,
-        textarea,
-        aceEditor,
-    };
+    page.document = document;
+    page.window = window;
+    return page;
 }
 
 // Runs the serialized fill func in a fresh realm with the fake page.
@@ -180,8 +309,10 @@ async function runFillFunc(funcSource, payload, page) {
                 this.bubbles = init && init.bubbles;
             }
         },
-        // The fill awaits one macrotask before read-back verification.
+        // The fill awaits macrotasks (change settle, read-back verify)
+        // and may park on the in-page confirmation timeout.
         setTimeout,
+        clearTimeout,
         console,
     });
     const factory = vm.runInContext(`(${funcSource})`, context);
@@ -392,8 +523,8 @@ test('handoff fills through the Ace editor channel', async () => {
 const DRAFT = 'fn main() { /* user draft */ }';
 const DRAFT_SHA = await sha256Hex(DRAFT);
 
-test('existing different draft aborts with nothing changed', async () => {
-    const page = makePage({ source: DRAFT });
+test('different draft kept by the in-page confirmation changes nothing', async () => {
+    const page = makePage({ source: DRAFT, confirmChoice: 'keep' });
     const h = makeHarness({ page });
     await h.send(pairingMessage(), SUBMIT_SENDER);
     assert.equal(h.calls.ack[0].result, 'draft_exists');
@@ -407,6 +538,30 @@ test('existing different draft aborts with nothing changed', async () => {
     assert.deepEqual(page.langSelect.listeners, []);
 });
 
+test('in-page cancel aborts without touching the form', async () => {
+    const page = makePage({ source: DRAFT, confirmChoice: 'cancel' });
+    const h = makeHarness({ page });
+    await h.send(pairingMessage(), SUBMIT_SENDER);
+    assert.equal(h.calls.ack[0].result, 'cancelled');
+    assert.equal(page.textarea.value, DRAFT);
+    assert.equal(page.taskSelect.value, '');
+    assert.equal(page.langSelect.value, '');
+});
+
+test('confirmation timeout keeps the draft', async () => {
+    const page = makePage({ source: DRAFT, confirmChoice: null });
+    const h = makeHarness({
+        page,
+        claimPayload: { ...PAYLOAD, confirm_timeout_ms: 1000 },
+    });
+    await h.send(pairingMessage(), SUBMIT_SENDER);
+    assert.equal(h.calls.ack[0].result, 'draft_exists');
+    assert.equal(h.calls.ack[0].draft_sha256, DRAFT_SHA);
+    assert.equal(page.textarea.value, DRAFT);
+    assert.equal(page.taskSelect.value, '');
+    assert.equal(page.langSelect.value, '');
+});
+
 test('CRLF draft equal to LF payload fills without confirmation', async () => {
     const page = makePage({ source: SOURCE.replace(/\n/g, '\r\n') });
     const h = makeHarness({ page });
@@ -418,10 +573,20 @@ test('CRLF draft equal to LF payload fills without confirmation', async () => {
     assert.equal(page.langSelect.value, '6900');
 });
 
-test('approved replace overwrites the observed draft', async () => {
-    const page = makePage({ source: DRAFT });
+test('same-source draft fills without confirmation', async () => {
+    const page = makePage({ source: SOURCE });
+    const h = makeHarness({ page });
+    await h.send(pairingMessage(), SUBMIT_SENDER);
+    assert.equal(h.calls.ack[0].result, 'filled');
+    assert.equal(page.textarea.value, SOURCE);
+});
+
+test('in-page replace overwrites the draft; legacy approval fields are ignored', async () => {
+    const page = makePage({ source: DRAFT, confirmChoice: 'replace' });
     const h = makeHarness({
         page,
+        // Even if an older bridge still forwards approval fields they
+        // cannot substitute for the in-page decision (#935 re-audit).
         claimPayload: {
             ...PAYLOAD,
             allow_replace: true,
@@ -436,26 +601,8 @@ test('approved replace overwrites the observed draft', async () => {
     assert.equal(page.langSelect.value, '6900');
 });
 
-test('replace approval bound to a stale draft fails closed', async () => {
-    const page = makePage({ source: DRAFT });
-    const h = makeHarness({
-        page,
-        claimPayload: {
-            ...PAYLOAD,
-            allow_replace: true,
-            expected_draft_sha256: 'f'.repeat(64),
-        },
-    });
-    await h.send(pairingMessage(), SUBMIT_SENDER);
-    assert.equal(h.calls.ack[0].result, 'draft_changed');
-    assert.equal(h.calls.ack[0].draft_sha256, DRAFT_SHA);
-    assert.equal(page.textarea.value, DRAFT);
-    assert.equal(page.taskSelect.value, '');
-    assert.equal(page.langSelect.value, '');
-});
-
-test('replace approval with an emptied draft fills normally', async () => {
-    const page = makePage({ source: '' });
+test('legacy approval fields alone never overwrite the draft', async () => {
+    const page = makePage({ source: DRAFT, confirmChoice: 'keep' });
     const h = makeHarness({
         page,
         claimPayload: {
@@ -465,8 +612,60 @@ test('replace approval with an emptied draft fills normally', async () => {
         },
     });
     await h.send(pairingMessage(), SUBMIT_SENDER);
+    assert.equal(h.calls.ack[0].result, 'draft_exists');
+    assert.equal(page.textarea.value, DRAFT);
+});
+
+test('draft drift during the in-page confirmation fails closed', async () => {
+    const page = makePage({
+        source: DRAFT,
+        confirmChoice: 'replace',
+        beforeConfirm: (p) => {
+            p.textarea.value = 'fn main() { /* edited while deciding */ }';
+        },
+    });
+    const h = makeHarness({ page });
+    await h.send(pairingMessage(), SUBMIT_SENDER);
+    assert.equal(h.calls.ack[0].result, 'draft_changed');
+    assert.equal(page.textarea.value, 'fn main() { /* edited while deciding */ }');
+    assert.equal(page.taskSelect.value, '');
+    assert.equal(page.langSelect.value, '');
+});
+
+test('a source edit during task/language preparation is never overwritten', async () => {
+    const page = makePage({ source: '' });
+    // The task change handler lands a user edit after the draft was
+    // already read as empty — the pre-write guard must catch it.
+    page.taskSelect.onEvent = (ev) => {
+        if (ev && ev.type === 'change') {
+            page.textarea.value = 'NEW UNSAVED EDIT';
+        }
+    };
+    const h = makeHarness({ page });
+    await h.send(pairingMessage(), SUBMIT_SENDER);
+    assert.equal(h.calls.ack[0].result, 'draft_changed');
+    // The user's edit survives; the task/language writes are restored.
+    assert.equal(page.textarea.value, 'NEW UNSAVED EDIT');
+    assert.equal(page.taskSelect.value, '');
+    assert.equal(page.langSelect.value, '');
+});
+
+test('a language change that swaps the source control writes the live element', async () => {
+    const page = makePage({ source: '' });
+    const liveTextarea = page.document.createElement('textarea');
+    // The official page replaces the textarea when the language
+    // changes: the fill must re-resolve and write the *live* node,
+    // never the stale reference captured before the change event.
+    page.langSelect.onEvent = (ev) => {
+        if (ev && ev.type === 'change') {
+            page.document._textareas = [liveTextarea];
+        }
+    };
+    const h = makeHarness({ page });
+    await h.send(pairingMessage(), SUBMIT_SENDER);
     assert.equal(h.calls.ack[0].result, 'filled');
-    assert.equal(page.textarea.value, SOURCE);
+    assert.equal(liveTextarea.value, SOURCE);
+    assert.equal(page.textarea.value, '');
 });
 
 test('wrong signed-in account aborts before injection', async () => {

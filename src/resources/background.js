@@ -1267,15 +1267,11 @@ function validHandoffPayload(p) {
         (p.expected_account === undefined ||
             p.expected_account === null ||
             (typeof p.expected_account === 'string' &&
-                /^[A-Za-z0-9_-]+$/.test(p.expected_account))) &&
-        // Draft-replace approval fields (#935): optional, but when
-        // present they must be well-formed — a malformed approval
-        // must never widen what the fill may overwrite.
-        (p.allow_replace === undefined || typeof p.allow_replace === 'boolean') &&
-        (p.expected_draft_sha256 === undefined ||
-            p.expected_draft_sha256 === null ||
-            (typeof p.expected_draft_sha256 === 'string' &&
-                /^[0-9a-f]{64}$/.test(p.expected_draft_sha256)))
+                /^[A-Za-z0-9_-]+$/.test(p.expected_account)))
+        // Draft keep/replace is decided by the user inside this page
+        // on this document (#935 re-audit). Older bridges may still
+        // send `allow_replace`/`expected_draft_sha256`; they are
+        // ignored here and can never widen what the fill overwrites.
     );
 }
 
@@ -1395,19 +1391,32 @@ async function handoffAccountCheck(expected) {
 // chrome.scripting.executeScript — must stay self-contained: no
 // closure references, no chrome.* APIs, no atc globals. Returns a
 // plain `{result, detail?, source_sha256?, draft_sha256?}` object
-// and never throws page data back. It runs in two phases: a
-// read-only validation + draft decision, then — only when the draft
-// is empty, identical, or explicitly approved for replacement — the
-// task/language/source writes followed by a post-write re-verify. A
-// `draft_exists`/`draft_changed` abort therefore leaves the form
-// completely untouched (#935). It never touches the submit control,
-// never clicks anything.
+// and never throws page data back.
+//
+// Flow (#935 re-audit):
+//   1. Resolve and validate the live form (fresh queries every
+//      time — change handlers may swap elements, so no element
+//      reference is ever held across an await or a change event).
+//   2. Read the draft. `empty`/`same` proceed; `different` opens an
+//      in-page keep/replace/cancel confirmation bound to this
+//      document and trial — the CLI/TUI never re-runs the submit.
+//   3. Before every write, synchronously re-read the draft and
+//      require it to equal the decision snapshot; after the
+//      task/language change events, re-resolve the form and apply
+//      the same check again. Any drift stops with nothing
+//      overwritten (`draft_changed`/`draft_exists`).
+//   4. Re-resolve once more for read-back verification, so `filled`
+//      always describes the *current* DOM, never a stale element.
+//   5. On any post-write failure, fields still holding exactly what
+//      this function wrote are restored to their pre-write values —
+//      a draft is never lost to a mid-change abort.
 //
 // Source identity is LF-normalized everywhere: the payload source,
 // the current draft, and the read-back value are all compared and
 // hashed after `\r\n?` → `\n`, so a Windows CRLF file and an LF
 // editor draft are the same bytes. The normalized text is what gets
 // written, keeping read-back and `source_sha256` consistent.
+// It never touches the submit control, never clicks anything.
 async function atcSubmitHandoffFill(payload) {
     const out = (result, extra) => Object.assign({ result }, extra || {});
     const norm = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
@@ -1421,69 +1430,225 @@ async function atcSubmitHandoffFill(payload) {
             .map((b) => b.toString(16).padStart(2, '0'))
             .join('');
     };
-    try {
-        // --- Phase 1: validate only, write nothing ------------------
-        const expectedPath = '/contests/' + payload.contest + '/submit';
-        const path = window.location ? window.location.pathname || '' : '';
-        if (path !== expectedPath && path !== expectedPath + '/') {
-            return out('mismatch', { detail: 'page is not the official submit page' });
-        }
+    const sleep = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const payloadSource = normalizeSource(payload.source);
+    const confirmTimeoutMs = Math.min(
+        Math.max(Number(payload.confirm_timeout_ms) || 120000, 1000),
+        600000
+    );
+    // An element counts as live unless the DOM explicitly reports it
+    // detached (`isConnected === false`); minimal DOMs without the
+    // property are treated as connected.
+    const isLive = (el) => !!el && el.isConnected !== false;
+    const qsa = (root, sel) =>
+        typeof root.querySelectorAll === 'function'
+            ? Array.from(root.querySelectorAll(sel))
+            : (() => {
+                  const one = root.querySelector(sel);
+                  return one ? [one] : [];
+              })();
+
+    // --- in-page draft confirmation --------------------------------
+    // Shows a small atc dialog on the official page and resolves
+    // 'keep' | 'replace' | 'cancel'. Bound to this document: a newer
+    // injection settles the previous prompt as 'cancel', and the
+    // timeout keeps the draft (the safe default). Buttons disable
+    // on first choice so double clicks cannot double-resolve.
+    function confirmDraftReplace(info) {
+        return new Promise((resolve) => {
+            const doc = document;
+            if (
+                window.__atcHandoffConfirm &&
+                typeof window.__atcHandoffConfirm.settle === 'function'
+            ) {
+                try {
+                    window.__atcHandoffConfirm.settle('cancel');
+                } catch {
+                    // previous prompt already gone
+                }
+            }
+            const el = (tag, text, css) => {
+                const node = doc.createElement(tag);
+                if (text !== undefined) node.textContent = text;
+                if (css) node.style.cssText = css;
+                return node;
+            };
+            const host = el(
+                'div',
+                undefined,
+                'position:fixed;right:16px;bottom:16px;z-index:2147483647;' +
+                    'max-width:360px;background:#ffffff;color:#242424;' +
+                    'border:1px solid #bbbbbb;border-radius:8px;padding:12px 14px;' +
+                    'font:13px/1.55 sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.25)'
+            );
+            host.setAttribute('role', 'dialog');
+            host.setAttribute('aria-label', 'atc submit preparation');
+            host.appendChild(
+                el(
+                    'div',
+                    'atc — 提出準備の確認',
+                    'font-weight:bold;margin-bottom:6px'
+                )
+            );
+            host.appendChild(
+                el(
+                    'div',
+                    '公式フォームに保存済みソースと異なる下書きがあります。\n' +
+                        `対象: ${info.contest}/${info.task} ・ 言語: ${info.language}\n` +
+                        'atc は送信しません。「置き換える」を選ぶと、このフォームを準備します。',
+                    'white-space:pre-wrap;margin-bottom:8px'
+                )
+            );
+            host.appendChild(
+                el(
+                    'div',
+                    '操作がない場合は下書きを残して中止します',
+                    'font-size:11px;opacity:.65;margin-bottom:8px'
+                )
+            );
+            const row = el('div', undefined, 'display:flex;gap:8px;justify-content:flex-end');
+            const mkBtn = (label, primary) =>
+                el(
+                    'button',
+                    label,
+                    'padding:4px 10px;cursor:pointer;border-radius:4px;border:1px solid #888;' +
+                        (primary
+                            ? 'background:#c0392b;color:#fff;border-color:#c0392b'
+                            : 'background:#f5f5f5;color:#242424')
+                );
+            const bKeep = mkBtn('下書きを残す', false);
+            const bReplace = mkBtn('保存済みソースで置き換える', true);
+            const bCancel = mkBtn('キャンセル', false);
+            for (const b of [bKeep, bReplace, bCancel]) {
+                b.setAttribute('type', 'button');
+                row.appendChild(b);
+            }
+            host.appendChild(row);
+            let settled = false;
+            const cleanup = () => {
+                clearTimeout(timer);
+                try {
+                    doc.removeEventListener('keydown', onKey, true);
+                } catch {
+                    // minimal DOMs may lack removeEventListener
+                }
+                try {
+                    host.remove();
+                } catch {
+                    try {
+                        if (host.parentNode) host.parentNode.removeChild(host);
+                    } catch {
+                        // already detached
+                    }
+                }
+                try {
+                    delete window.__atcHandoffConfirm;
+                } catch {
+                    window.__atcHandoffConfirm = undefined;
+                }
+            };
+            const settle = (value) => {
+                if (settled) return;
+                settled = true;
+                for (const b of [bKeep, bReplace, bCancel]) {
+                    try {
+                        b.disabled = true;
+                    } catch {
+                        // non-form button mock
+                    }
+                }
+                cleanup();
+                resolve(value);
+            };
+            const timer = setTimeout(() => settle('keep'), info.timeoutMs);
+            // Synthetic (untrusted) key/click events cannot drive the
+            // confirmation: only genuine user input settles it, and
+            // the externally reachable handle may only keep or
+            // cancel — never replace.
+            const trusted = (ev) => !!ev && ev.isTrusted === true;
+            const onKey = (ev) => {
+                if (!trusted(ev)) return;
+                const key = ev && ev.key;
+                if (key === 'k' || key === 'K') settle('keep');
+                else if (key === 'r' || key === 'R') settle('replace');
+                else if (key === 'Escape') settle('cancel');
+            };
+            try {
+                doc.addEventListener('keydown', onKey, true);
+            } catch {
+                // no keyboard support on this DOM; buttons still work
+            }
+            bKeep.addEventListener('click', (ev) => {
+                if (trusted(ev)) settle('keep');
+            });
+            bReplace.addEventListener('click', (ev) => {
+                if (trusted(ev)) settle('replace');
+            });
+            bCancel.addEventListener('click', (ev) => {
+                if (trusted(ev)) settle('cancel');
+            });
+            window.__atcHandoffConfirm = {
+                settle: (v) => settle(v === 'cancel' ? 'cancel' : 'keep'),
+            };
+            const mount = doc.body || doc.documentElement || doc;
+            mount.appendChild(host);
+            try {
+                bKeep.focus();
+            } catch {
+                // focus is best-effort
+            }
+        });
+    }
+
+    // --- form resolution ---------------------------------------------
+    // Every call re-queries the live DOM. Returns {ok:false, detail}
+    // or {ok:true, form, taskSelect, taskInput, langSelect,
+    // aceEditor, textareas}.
+    function resolveForm() {
         const doc = document;
-        const langSelects = Array.from(
-            doc.querySelectorAll("select[name='data.LanguageId']:not([disabled])")
+        const fail = (detail) => ({ ok: false, detail });
+        const langSelects = qsa(
+            doc,
+            "select[name='data.LanguageId']:not([disabled])"
         );
         if (langSelects.length !== 1) {
-            return out('mismatch', {
-                detail: 'submit language select missing or ambiguous',
-            });
+            return fail('submit language select missing or ambiguous');
         }
-        const form = langSelects[0].closest('form');
-        if (!form) {
-            return out('mismatch', { detail: 'submit form not found' });
-        }
-        // Task control: a contest submit page offers the task select;
-        // a task-bound form may carry a fixed hidden input instead.
-        const taskSelect = form.querySelector(
-            "select[name='data.TaskScreenName']:not([disabled])"
-        );
-        const taskInput = form.querySelector(
-            "input[name='data.TaskScreenName']:not([disabled])"
-        );
-        if (taskSelect) {
-            const matches = Array.from(taskSelect.options || []).filter(
-                (o) => o.value === payload.task
-            );
-            if (matches.length !== 1) {
-                return out('mismatch', { detail: 'task option missing' });
-            }
-        } else if (taskInput) {
-            if (norm(taskInput.value) !== payload.task) {
-                return out('mismatch', { detail: 'fixed task does not match' });
-            }
-        } else {
-            return out('mismatch', { detail: 'task control missing' });
-        }
-        // Language: the official option id must exist and its label
-        // must carry the expected display name.
         const langSelect = langSelects[0];
-        const langMatches = Array.from(langSelect.options || []).filter(
-            (o) => o.value === payload.language_id
-        );
-        if (langMatches.length !== 1) {
-            return out('mismatch', { detail: 'language option missing' });
+        if (!isLive(langSelect)) {
+            return fail('submit language select is detached');
         }
-        if (!norm(langMatches[0].text).includes(norm(payload.language_name))) {
-            return out('mismatch', { detail: 'language option label mismatch' });
+        const form = langSelect.closest('form');
+        if (!form || !isLive(form)) {
+            return fail('submit form not found');
         }
-        // Source: prefer the live Ace editor when the page runs one;
-        // the plain-text textareas are written too so whichever mode
-        // the user submits from carries the same bytes.
+        const taskSelects = qsa(
+            form,
+            "select[name='data.TaskScreenName']:not([disabled])"
+        ).filter(isLive);
+        const taskInputs = qsa(
+            form,
+            "input[name='data.TaskScreenName']:not([disabled])"
+        ).filter(isLive);
+        let taskSelect = null;
+        let taskInput = null;
+        if (taskSelects.length === 1 && taskInputs.length === 0) {
+            taskSelect = taskSelects[0];
+        } else if (taskSelects.length === 0 && taskInputs.length === 1) {
+            taskInput = taskInputs[0];
+        } else {
+            return fail('task control missing or ambiguous');
+        }
         const aceEditor = (() => {
             const ace = window.ace;
             if (!ace) return null;
             const editors = Array.isArray(ace.editors) ? ace.editors : [];
             const live = editors.find(
-                (e) => e && e.container && doc.contains(e.container)
+                (e) =>
+                    e &&
+                    e.container &&
+                    (typeof doc.contains !== 'function' ||
+                        doc.contains(e.container))
             );
             if (live) return live;
             if (typeof ace.edit !== 'function') return null;
@@ -1496,89 +1661,286 @@ async function atcSubmitHandoffFill(payload) {
                 return null;
             }
         })();
-        const textareas = Array.from(
-            doc.querySelectorAll(
-                "textarea[name='sourceCode'], #sourceCode, #plain-textarea"
-            )
+        const textareas = qsa(
+            doc,
+            "textarea[name='sourceCode'], #sourceCode, #plain-textarea"
+        ).filter(isLive);
+        if (!aceEditor && textareas.length === 0) {
+            return fail('source control missing');
+        }
+        return {
+            ok: true,
+            form,
+            taskSelect,
+            taskInput,
+            langSelect,
+            aceEditor,
+            textareas,
+        };
+    }
+
+    // Option-level validation on a resolved form: the bound task and
+    // language must still be uniquely present and labeled correctly.
+    function optionsValid(st) {
+        if (st.taskSelect) {
+            const matches = Array.from(st.taskSelect.options || []).filter(
+                (o) => o.value === payload.task
+            );
+            if (matches.length !== 1) return false;
+        } else if (norm(st.taskInput.value) !== payload.task) {
+            return false;
+        }
+        const langMatches = Array.from(st.langSelect.options || []).filter(
+            (o) => o.value === payload.language_id
         );
-        const readCurrent = () => {
-            if (aceEditor) {
-                try {
-                    return aceEditor.getValue();
-                } catch {
-                    // fall through to the textarea
+        return (
+            langMatches.length === 1 &&
+            norm(langMatches[0].text).includes(norm(payload.language_name))
+        );
+    }
+
+    // Reads the current source through the *resolved* element set:
+    // the live Ace editor wins, else the first textarea holding a
+    // string value.
+    function readSource(st) {
+        if (st.aceEditor) {
+            try {
+                return st.aceEditor.getValue();
+            } catch {
+                // fall through to the textarea
+            }
+        }
+        const ta = st.textareas.find((t) => typeof t.value === 'string');
+        return ta ? ta.value : '';
+    }
+
+    // Every writable source control as {get, set} pairs over the
+    // resolved element set — used for the all-controls payload check,
+    // the guarded write, and read-back verification.
+    function sourceControls(st) {
+        const controls = [];
+        if (st.aceEditor) {
+            controls.push({
+                get: () => st.aceEditor.getValue(),
+                set: (v) => st.aceEditor.setValue(v, -1),
+            });
+        }
+        for (const ta of st.textareas) {
+            controls.push({
+                get: () => ta.value,
+                set: (v) => {
+                    ta.value = v;
+                    ta.dispatchEvent(new Event('input', { bubbles: true }));
+                    ta.dispatchEvent(new Event('change', { bubbles: true }));
+                },
+            });
+        }
+        return controls;
+    }
+
+    function writeSource(st, text) {
+        for (const c of sourceControls(st)) {
+            c.set(text);
+        }
+    }
+
+    // Best-effort restore after a post-write failure: only fields
+    // still holding exactly what this function wrote are put back —
+    // content that changed again underneath is left alone.
+    function restoreForm(st, origTask, origLang, origSource) {
+        try {
+            if (st.taskSelect && st.taskSelect.value === payload.task) {
+                st.taskSelect.value = origTask;
+                st.taskSelect.dispatchEvent(
+                    new Event('change', { bubbles: true })
+                );
+            }
+            if (
+                st.taskInput &&
+                st.taskInput.value !== origTask &&
+                norm(st.taskInput.value) === payload.task
+            ) {
+                st.taskInput.value = origTask;
+                st.taskInput.dispatchEvent(
+                    new Event('change', { bubbles: true })
+                );
+            }
+            if (st.langSelect && st.langSelect.value === payload.language_id) {
+                st.langSelect.value = origLang;
+                st.langSelect.dispatchEvent(
+                    new Event('change', { bubbles: true })
+                );
+            }
+            for (const c of sourceControls(st)) {
+                if (normalizeSource(c.get()) === payloadSource) {
+                    c.set(origSource);
                 }
             }
-            const ta = textareas.find((t) => typeof t.value === 'string');
-            return ta ? ta.value : '';
-        };
+        } catch {
+            // restore is best-effort; the reported error stands
+        }
+    }
+
+    try {
+        // --- Phase 1: resolve + validate, write nothing -------------
+        const expectedPath = '/contests/' + payload.contest + '/submit';
+        const path = window.location ? window.location.pathname || '' : '';
+        if (path !== expectedPath && path !== expectedPath + '/') {
+            return out('mismatch', { detail: 'page is not the official submit page' });
+        }
+        let st = resolveForm();
+        if (!st.ok) {
+            return out('mismatch', { detail: st.detail });
+        }
+        if (!optionsValid(st)) {
+            return out('mismatch', {
+                detail: 'task or language option missing or ambiguous',
+            });
+        }
         // Draft decision. `empty` is strictly '' after normalization —
         // a whitespace-only draft counts as `different` (safer).
-        const normalizedPayload = normalizeSource(payload.source);
-        const normalizedCurrent = normalizeSource(readCurrent());
+        const draftRaw = readSource(st);
+        const draftNorm = normalizeSource(draftRaw);
         const draftState =
-            normalizedCurrent === ''
+            draftNorm === ''
                 ? 'empty'
-                : normalizedCurrent === normalizedPayload
+                : draftNorm === payloadSource
                   ? 'same'
                   : 'different';
-        const draftSha = await sha256Hex(normalizedCurrent);
         if (draftState === 'different') {
-            if (!payload.allow_replace) {
+            const draftSha = await sha256Hex(draftNorm);
+            // The user decides keep/replace/cancel inside this page,
+            // on this document — never via a CLI/TUI re-submit.
+            const choice = await confirmDraftReplace({
+                contest: payload.contest,
+                task: payload.task,
+                language: payload.language_name,
+                timeoutMs: confirmTimeoutMs,
+            });
+            if (choice === 'cancel') {
+                return out('cancelled', {
+                    detail: 'cancelled at the in-page draft confirmation',
+                });
+            }
+            if (choice !== 'replace') {
                 return out('draft_exists', {
                     draft_sha256: draftSha,
-                    detail: 'form already contains different source; nothing was changed',
+                    detail:
+                        'form already contains different source; draft kept, nothing was changed',
                 });
             }
-            // Replacement is bound to the observed draft: if it
-            // changed since the user approved, fail closed.
-            if (payload.expected_draft_sha256 !== draftSha) {
+            // Replacement approved in-page: re-resolve and require the
+            // draft to be byte-identical to what was shown, checked
+            // synchronously — any edit during the prompt fails closed.
+            const st2 = resolveForm();
+            if (!st2.ok) {
+                return out('error', { detail: st2.detail });
+            }
+            if (!optionsValid(st2)) {
+                return out('mismatch', {
+                    detail: 'form changed during draft confirmation',
+                });
+            }
+            const nowNorm = normalizeSource(readSource(st2));
+            if (nowNorm !== draftNorm) {
                 return out('draft_changed', {
-                    draft_sha256: draftSha,
-                    detail: 'draft changed since approval; nothing was overwritten',
+                    draft_sha256: await sha256Hex(nowNorm),
+                    detail:
+                        'draft changed during confirmation; nothing was overwritten',
                 });
             }
+            st = st2;
         }
-        // --- Phase 2: write ------------------------------------------
-        // `empty`/`same` need no approval; `different` reached here
-        // only with a matching expected_draft_sha256.
-        if (taskSelect && taskSelect.value !== payload.task) {
-            taskSelect.value = payload.task;
-            taskSelect.dispatchEvent(new Event('change', { bubbles: true }));
+        // The decision snapshot every later check compares against.
+        const approvedDraftNorm = draftNorm;
+        const approvedDraftRaw = draftRaw;
+        // --- Phase 2: guarded writes ---------------------------------
+        // Snapshot the original control values for failure restore.
+        const origTask = st.taskSelect
+            ? st.taskSelect.value
+            : st.taskInput.value;
+        const origLang = st.langSelect.value;
+        // Immediately before touching anything, require the draft to
+        // still equal the decision snapshot (closes the async window
+        // between the phase-1 read and the first write).
+        if (normalizeSource(readSource(st)) !== approvedDraftNorm) {
+            const drift = normalizeSource(readSource(st));
+            return out('draft_changed', {
+                draft_sha256: await sha256Hex(drift),
+                detail: 'draft changed before write; nothing was overwritten',
+            });
         }
-        if (langSelect.value !== payload.language_id) {
-            langSelect.value = payload.language_id;
-            langSelect.dispatchEvent(new Event('change', { bubbles: true }));
+        if (st.taskSelect && st.taskSelect.value !== payload.task) {
+            st.taskSelect.value = payload.task;
+            st.taskSelect.dispatchEvent(new Event('change', { bubbles: true }));
         }
-        // Write the normalized source whenever the raw current text
-        // differs, so the form holds canonical LF bytes and the
-        // read-back hash matches `source_sha256` exactly.
-        if (readCurrent() !== normalizedPayload) {
-            if (aceEditor) {
-                try {
-                    aceEditor.setValue(normalizedPayload, -1);
-                } catch {
-                    return out('error', { detail: 'editor write failed' });
-                }
-            }
-            for (const ta of textareas) {
-                ta.value = normalizedPayload;
-                ta.dispatchEvent(new Event('input', { bubbles: true }));
-                ta.dispatchEvent(new Event('change', { bubbles: true }));
-            }
+        if (st.langSelect.value !== payload.language_id) {
+            st.langSelect.value = payload.language_id;
+            st.langSelect.dispatchEvent(new Event('change', { bubbles: true }));
         }
-        // --- Phase 3: verify -----------------------------------------
-        // Let queued page handlers (Ace sync, change listeners) run
-        // before reading the form back.
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        const taskOk = taskSelect
-            ? taskSelect.value === payload.task
-            : norm(taskInput.value) === payload.task;
-        const langOk = langSelect.value === payload.language_id;
-        const written = normalizeSource(readCurrent());
+        // Change handlers may replace form elements or rewrite the
+        // source: let them run, then re-resolve from the live DOM.
+        await sleep();
+        const st3 = resolveForm();
+        if (!st3.ok || !optionsValid(st3)) {
+            restoreForm(st3.ok ? st3 : st, origTask, origLang, approvedDraftRaw);
+            return out('error', {
+                detail: st3.ok
+                    ? 'form changed during preparation'
+                    : st3.detail,
+            });
+        }
+        // Draft guard before the source write: every writable control
+        // must hold either the approved draft or the payload already.
+        // A third value means unknown content appeared — never
+        // overwrite it.
+        const controls3 = sourceControls(st3);
+        const guard = controls3.map((c) => normalizeSource(c.get()));
+        const allPayload = guard.every((v) => v === payloadSource);
+        const allApproved = guard.every(
+            (v) => v === approvedDraftNorm || v === payloadSource
+        );
+        if (!allPayload && !allApproved) {
+            const drift = guard.find(
+                (v) => v !== approvedDraftNorm && v !== payloadSource
+            );
+            restoreForm(st3, origTask, origLang, approvedDraftRaw);
+            return out('draft_changed', {
+                draft_sha256: await sha256Hex(drift || ''),
+                detail:
+                    'source changed during preparation; nothing was overwritten',
+            });
+        }
+        // Write unconditionally: a draft that only compares equal
+        // after LF normalization (e.g. CRLF) is still rewritten so
+        // every control holds the exact saved bytes.
+        writeSource(st3, payloadSource);
+        // --- Phase 3: verify against the live DOM --------------------
+        await sleep();
+        const st4 = resolveForm();
+        if (!st4.ok || !optionsValid(st4)) {
+            restoreForm(st4.ok ? st4 : st3, origTask, origLang, approvedDraftRaw);
+            return out('error', {
+                detail: st4.ok
+                    ? 'form changed during verification'
+                    : st4.detail,
+            });
+        }
+        const taskOk = st4.taskSelect
+            ? st4.taskSelect.value === payload.task
+            : norm(st4.taskInput.value) === payload.task;
+        const langOk = st4.langSelect.value === payload.language_id;
+        const controls4 = sourceControls(st4);
+        const written = normalizeSource(readSource(st4));
+        const allWritten = controls4.every(
+            (c) => normalizeSource(c.get()) === payloadSource
+        );
         const sha = await sha256Hex(written);
-        if (!taskOk || !langOk || sha !== payload.source_sha256) {
-            return out('error', { detail: 'post-write verification failed' });
+        if (!taskOk || !langOk || !allWritten || sha !== payload.source_sha256) {
+            restoreForm(st4, origTask, origLang, approvedDraftRaw);
+            return out('error', {
+                detail: 'post-write verification failed; previous values restored',
+            });
         }
         return out('filled', { source_sha256: sha });
     } catch (error) {

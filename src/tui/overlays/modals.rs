@@ -147,68 +147,6 @@ pub(crate) fn render_submit(
     );
 }
 
-/// Draft-conflict modal (#935): the official form already holds a
-/// different draft and nothing was changed. `r` re-submits with a
-/// hash-bound replace approval; keep is always available. Without a
-/// draft hash the replace path cannot be bound, so only keep is
-/// offered.
-pub(crate) fn render_submit_draft_choice(
-    frame: &mut Frame,
-    area: Rect,
-    state: &AppState,
-    theme: &Theme,
-    plan: &crate::commands::submit::SubmitPlan,
-    draft_sha256: Option<&str>,
-) {
-    let inner = panel(frame, area, state, theme, "submit — draft conflict", 80, 15);
-    let rows = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).split(inner);
-    let mut lines = vec![
-        Line::styled(
-            plan.problem.key(),
-            theme.primary().add_modifier(Modifier::BOLD),
-        ),
-        Line::styled(
-            format!("{} (ID {})", plan.language.name, plan.language.id),
-            theme.primary(),
-        ),
-        Line::styled(
-            "the official form in the browser already contains a different draft — \
-             nothing was changed"
-                .to_owned(),
-            ratatui::style::Style::default().fg(ratatui::style::Color::Yellow),
-        ),
-        Line::styled(
-            "keep: the draft stays and nothing is sent · replace: the saved source \
-             overwrites the draft (bound to the observed draft hash)"
-                .to_owned(),
-            theme.secondary(),
-        ),
-    ];
-    if let Some(sha) = draft_sha256 {
-        lines.push(Line::styled(
-            format!("draft sha256: {}…", &sha[..sha.len().min(16)]),
-            theme.muted(),
-        ));
-    } else {
-        lines.push(Line::styled(
-            "no draft hash was reported — replace is unavailable; keep only".to_owned(),
-            theme.muted(),
-        ));
-    }
-    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), rows[0]);
-    let footer = if draft_sha256.is_some() {
-        "k/Esc: keep the draft · r: replace with the saved source"
-    } else {
-        "k/Esc: keep the draft (replace unavailable)"
-    };
-    frame.render_widget(
-        Paragraph::new(footer)
-            .alignment(Alignment::Center)
-            .style(theme.muted()),
-        rows[1],
-    );
-}
-
 /// Keeps the recovery instructions visible until dismissed.
 pub(crate) fn render_submit_feedback(
     frame: &mut Frame,

@@ -70,9 +70,6 @@ fn hints(state: &AppState) -> &'static [(&'static str, &'static str, FooterActio
             ("Enter", "submit", A::None),
             ("Esc", "cancel", A::CloseOverlay),
         ],
-        Overlay::SubmitDraftChoice { draft_sha256, .. } => {
-            draft_choice_hints(draft_sha256.is_some())
-        }
         Overlay::SubmitPreparing { .. } | Overlay::SubmitFeedback { .. } | Overlay::Doctor => {
             &[("Esc", "close", A::CloseOverlay)]
         }
@@ -119,24 +116,6 @@ fn idle_hints(state: &AppState) -> &'static [(&'static str, &'static str, Footer
             (",", "settings", A::Settings),
             ("a", "follow", A::ToggleFollow),
             ("q", "quit", A::Quit),
-        ]
-    }
-}
-
-/// Draft-conflict modal hints (#935): `r` only appears when the
-/// observed draft hash can bind a replace approval.
-fn draft_choice_hints(bound: bool) -> &'static [(&'static str, &'static str, FooterAction)] {
-    use FooterAction as A;
-    if bound {
-        &[
-            ("k", "keep draft", A::None),
-            ("r", "replace", A::None),
-            ("Esc", "close", A::CloseOverlay),
-        ]
-    } else {
-        &[
-            ("k", "keep draft", A::None),
-            ("Esc", "close", A::CloseOverlay),
         ]
     }
 }
