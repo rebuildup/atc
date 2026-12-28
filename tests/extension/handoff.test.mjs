@@ -68,8 +68,10 @@ function makeElement(attrs = {}) {
         value: attrs.value || '',
         options: attrs.options || [],
         listeners: [],
+        onEvent: null,
         dispatchEvent(ev) {
             this.listeners.push(ev && ev.type ? ev.type : String(ev));
+            if (typeof this.onEvent === 'function') this.onEvent(ev);
             return true;
         },
         closest() {
@@ -84,6 +86,92 @@ function makeElement(attrs = {}) {
     };
 }
 
+// --- fake dialog DOM ---------------------------------------------------
+// Just enough surface for the in-page keep/replace/cancel confirmation:
+// createElement nodes with attributes, children, listeners, and a body
+// that auto-answers the dialog so tests stay deterministic.
+
+function makeDomNode(tag = 'div') {
+    return {
+        tagName: String(tag).toUpperCase(),
+        children: [],
+        parentNode: null,
+        style: {},
+        attributes: {},
+        listeners: {},
+        textContent: '',
+        value: '',
+        disabled: false,
+        isConnected: true,
+        setAttribute(key, value) {
+            this.attributes[key] = String(value);
+        },
+        getAttribute(key) {
+            return this.attributes[key];
+        },
+        appendChild(child) {
+            child.parentNode = this;
+            this.children.push(child);
+            return child;
+        },
+        remove() {
+            if (this.parentNode) {
+                const siblings = this.parentNode.children;
+                const at = siblings.indexOf(this);
+                if (at >= 0) siblings.splice(at, 1);
+            }
+            this.isConnected = false;
+        },
+        addEventListener(type, fn) {
+            (this.listeners[type] ||= []).push(fn);
+        },
+        removeEventListener(type, fn) {
+            const fns = this.listeners[type];
+            if (!fns) return;
+            const at = fns.indexOf(fn);
+            if (at >= 0) fns.splice(at, 1);
+        },
+        dispatchEvent(ev) {
+            for (const fn of [...(this.listeners[ev && ev.type] || [])]) {
+                fn(ev);
+            }
+            return true;
+        },
+        click() {
+            this.dispatchEvent({ type: 'click', isTrusted: true });
+        },
+        focus() {},
+    };
+}
+
+function* walkDom(node) {
+    yield node;
+    for (const child of node.children || []) {
+        yield* walkDom(child);
+    }
+}
+
+const CONFIRM_LABELS = {
+    keep: '下書きを残す',
+    replace: '保存済みソースで置き換える',
+    cancel: 'キャンセル',
+};
+
+// Clicks the dialog button matching `choice` (a real trusted click),
+// after an optional page mutation hook — used to simulate a draft
+// edit landing while the confirmation is open.
+function answerDialog(host, choice, before) {
+    if (typeof before === 'function') before();
+    const label = CONFIRM_LABELS[choice];
+    for (const node of walkDom(host)) {
+        if (node.tagName === 'BUTTON' && node.textContent === label) {
+            node.click();
+            return;
+        }
+    }
+    throw new Error(`dialog button not found: ${choice}`);
+}
+
 function makePage({
     task = 'abc350_a',
     taskMode = 'select', // 'select' | 'input' | 'none'
@@ -92,6 +180,32 @@ function makePage({
     source = '',
     useAce = false,
     pathname = '/contests/abc350/submit',
+    // How the in-page draft confirmation is answered: 'keep' (the
+    // safe default), 'replace', 'cancel', or null to leave it open
+    // until the confirmation timeout fires.
+    confirmChoice = 'keep',
+    // Optional page mutation run right before the dialog answer —
+    // simulates a user edit landing while the prompt is open.
+    beforeConfirm = null,
+    // Extra source controls beyond the primary textarea — the guard
+    // and restore logic must treat every writable field (#935 R1).
+    extraTextareas = [],
+    // Called once when the atc dialog node is appended — used to
+    // inject page input while the confirmation is open (#935 R3).
+    onDialog = null,
+    // Called inside every crypto.subtle.digest with the hashed text —
+    // used to land an edit during the final read-back hash (#935 R2).
+    onDigest = null,
+    // Source fields that live in a *different* form on the same page.
+    // Document-wide selectors still match them, but they are not
+    // submit targets and must never be written (#935 form ownership).
+    foreignTextareas = [],
+    // When false the Ace editor's container sits outside the submit
+    // form — it must not be treated as a source control.
+    aceInForm = true,
+    // When false the primary source textarea is not inside the submit
+    // form at all (it counts as a foreign field).
+    formHasSource = true,
 } = {}) {
     const taskSelect =
         taskMode === 'select'
@@ -120,6 +234,7 @@ function makePage({
     });
     langSelect.closest = () => form;
     const textarea = makeElement({ value: source });
+    const textareas = [textarea, ...extraTextareas];
     const aceEditor = useAce
         ? {
               container: { marker: 'ace-container' },
@@ -133,12 +248,87 @@ function makePage({
           }
         : null;
     const aceRoot = useAce ? { parentElement: aceEditor.container } : null;
+    // The submit form owns its source controls: only fields reachable
+    // through form.querySelectorAll / form.contains are writable.
+    form._textareas = formHasSource
+        ? [textarea, ...extraTextareas]
+        : [...extraTextareas];
+    form._aceRoot = aceRoot;
+    form._aceContainer = aceEditor ? aceEditor.container : null;
+    form._aceInForm = aceInForm;
+    form.querySelectorAll = function (sel) {
+        if (sel.includes('select[')) return taskSelect ? [taskSelect] : [];
+        if (sel.includes('input[')) return taskInput ? [taskInput] : [];
+        if (sel.includes('textarea')) return [...this._textareas];
+        if (sel.includes('.ace_editor')) {
+            return this._aceRoot ? [this._aceRoot] : [];
+        }
+        return [];
+    };
+    form.querySelector = function (sel) {
+        if (sel.includes('select[')) return taskSelect;
+        if (sel.includes('input[')) return taskInput;
+        if (sel.includes('.ace_editor')) return this._aceRoot;
+        return null;
+    };
+    form.contains = function (node) {
+        return this._aceInForm && node === this._aceContainer;
+    };
 
+    // The body auto-answers the atc confirmation dialog on the next
+    // macrotask — the fill function is awaiting it, so the choice
+    // lands deterministically while the prompt is open.
+    const body = makeDomNode('body');
+    const page = {
+        document: null,
+        window: null,
+        taskSelect,
+        taskInput,
+        langSelect,
+        form,
+        textarea,
+        aceEditor,
+    };
+    body.appendChild = function (node) {
+        node.parentNode = this;
+        this.children.push(node);
+        if (
+            node.getAttribute &&
+            node.getAttribute('role') === 'dialog'
+        ) {
+            if (confirmChoice) {
+                setTimeout(
+                    () => answerDialog(node, confirmChoice, beforeConfirm && (() => beforeConfirm(page))),
+                    0
+                );
+            }
+            if (onDialog) {
+                setTimeout(() => onDialog(node), 0);
+            }
+        }
+        return node;
+    };
     const document = {
         _langSelects: [langSelect],
-        _textareas: [textarea],
+        // Document-wide queries still see foreign fields — the point
+        // of the ownership fix is that the fill never uses them.
+        _textareas: formHasSource
+            ? [...textareas, ...foreignTextareas]
+            : [...extraTextareas, ...foreignTextareas, textarea],
         _aceRoot: aceRoot,
         _aceContainer: aceEditor ? aceEditor.container : null,
+        body,
+        documentElement: body,
+        _keyListeners: [],
+        createElement: (tag) => makeDomNode(tag),
+        addEventListener(type, fn) {
+            this._keyListeners.push({ type, fn });
+        },
+        removeEventListener(type, fn) {
+            this._keyListeners = this._keyListeners.filter(
+                (l) => !(l.type === type && l.fn === fn)
+            );
+        },
         querySelectorAll(sel) {
             if (sel.includes('data.LanguageId')) return this._langSelects;
             if (sel.includes('textarea')) return this._textareas;
@@ -156,30 +346,43 @@ function makePage({
         location: { pathname },
         ace: useAce ? { editors: [aceEditor] } : undefined,
     };
-    return {
-        document,
-        window,
-        taskSelect,
-        taskInput,
-        langSelect,
-        textarea,
-        aceEditor,
-    };
+    page.document = document;
+    page.window = window;
+    page.textareas = textareas;
+    page.onDigest = onDigest;
+    return page;
 }
 
 // Runs the serialized fill func in a fresh realm with the fake page.
 async function runFillFunc(funcSource, payload, page) {
+    // When the page registers a digest hook, route crypto.subtle
+    // through it so a test can land an edit inside the hash await.
+    const cryptoImpl = page.onDigest
+        ? {
+              subtle: {
+                  digest: async (alg, data) => {
+                      await page.onDigest(new TextDecoder().decode(data));
+                      return webcrypto.subtle.digest(alg, data);
+                  },
+              },
+          }
+        : webcrypto;
     const context = vm.createContext({
         window: page.window,
         document: page.document,
-        crypto: webcrypto,
+        crypto: cryptoImpl,
         TextEncoder,
+        TextDecoder,
         Event: class Event {
             constructor(type, init) {
                 this.type = type;
                 this.bubbles = init && init.bubbles;
             }
         },
+        // The fill awaits macrotasks (change settle, read-back verify)
+        // and may park on the in-page confirmation timeout.
+        setTimeout,
+        clearTimeout,
         console,
     });
     const factory = vm.runInContext(`(${funcSource})`, context);
@@ -387,13 +590,280 @@ test('handoff fills through the Ace editor channel', async () => {
     assert.equal(page.textarea.value, SOURCE);
 });
 
-test('existing different draft is never overwritten', async () => {
-    const page = makePage({ source: 'fn main() { /* user draft */ }' });
+const DRAFT = 'fn main() { /* user draft */ }';
+const DRAFT_SHA = await sha256Hex(DRAFT);
+
+test('different draft kept by the in-page confirmation changes nothing', async () => {
+    const page = makePage({ source: DRAFT, confirmChoice: 'keep' });
     const h = makeHarness({ page });
     await h.send(pairingMessage(), SUBMIT_SENDER);
     assert.equal(h.calls.ack[0].result, 'draft_exists');
-    assert.equal(page.textarea.value, 'fn main() { /* user draft */ }');
-    assert.equal(page.taskSelect.value, 'abc350_a'); // task still set
+    assert.equal(h.calls.ack[0].draft_sha256, DRAFT_SHA);
+    // Nothing on the form may change before the user chooses:
+    // task, language, and source all stay exactly as found.
+    assert.equal(page.textarea.value, DRAFT);
+    assert.equal(page.taskSelect.value, '');
+    assert.equal(page.langSelect.value, '');
+    assert.deepEqual(page.taskSelect.listeners, []);
+    assert.deepEqual(page.langSelect.listeners, []);
+});
+
+test('in-page cancel aborts without touching the form', async () => {
+    const page = makePage({ source: DRAFT, confirmChoice: 'cancel' });
+    const h = makeHarness({ page });
+    await h.send(pairingMessage(), SUBMIT_SENDER);
+    assert.equal(h.calls.ack[0].result, 'cancelled');
+    assert.equal(page.textarea.value, DRAFT);
+    assert.equal(page.taskSelect.value, '');
+    assert.equal(page.langSelect.value, '');
+});
+
+test('confirmation timeout keeps the draft', async () => {
+    const page = makePage({ source: DRAFT, confirmChoice: null });
+    const h = makeHarness({
+        page,
+        claimPayload: { ...PAYLOAD, confirm_timeout_ms: 1000 },
+    });
+    await h.send(pairingMessage(), SUBMIT_SENDER);
+    assert.equal(h.calls.ack[0].result, 'draft_exists');
+    assert.equal(h.calls.ack[0].draft_sha256, DRAFT_SHA);
+    assert.equal(page.textarea.value, DRAFT);
+    assert.equal(page.taskSelect.value, '');
+    assert.equal(page.langSelect.value, '');
+});
+
+test('CRLF draft equal to LF payload fills without confirmation', async () => {
+    const page = makePage({ source: SOURCE.replace(/\n/g, '\r\n') });
+    const h = makeHarness({ page });
+    await h.send(pairingMessage(), SUBMIT_SENDER);
+    assert.equal(h.calls.ack[0].result, 'filled');
+    // The normalized LF text is what lands in the form.
+    assert.equal(page.textarea.value, SOURCE);
+    assert.equal(page.taskSelect.value, 'abc350_a');
+    assert.equal(page.langSelect.value, '6900');
+});
+
+test('same-source draft fills without confirmation', async () => {
+    const page = makePage({ source: SOURCE });
+    const h = makeHarness({ page });
+    await h.send(pairingMessage(), SUBMIT_SENDER);
+    assert.equal(h.calls.ack[0].result, 'filled');
+    assert.equal(page.textarea.value, SOURCE);
+});
+
+test('in-page replace overwrites the draft; legacy approval fields are ignored', async () => {
+    const page = makePage({ source: DRAFT, confirmChoice: 'replace' });
+    const h = makeHarness({
+        page,
+        // Even if an older bridge still forwards approval fields they
+        // cannot substitute for the in-page decision (#935 re-audit).
+        claimPayload: {
+            ...PAYLOAD,
+            allow_replace: true,
+            expected_draft_sha256: DRAFT_SHA,
+        },
+    });
+    await h.send(pairingMessage(), SUBMIT_SENDER);
+    assert.equal(h.calls.ack[0].result, 'filled');
+    assert.equal(h.calls.ack[0].source_sha256, SOURCE_SHA);
+    assert.equal(page.textarea.value, SOURCE);
+    assert.equal(page.taskSelect.value, 'abc350_a');
+    assert.equal(page.langSelect.value, '6900');
+});
+
+test('legacy approval fields alone never overwrite the draft', async () => {
+    const page = makePage({ source: DRAFT, confirmChoice: 'keep' });
+    const h = makeHarness({
+        page,
+        claimPayload: {
+            ...PAYLOAD,
+            allow_replace: true,
+            expected_draft_sha256: DRAFT_SHA,
+        },
+    });
+    await h.send(pairingMessage(), SUBMIT_SENDER);
+    assert.equal(h.calls.ack[0].result, 'draft_exists');
+    assert.equal(page.textarea.value, DRAFT);
+});
+
+test('draft drift during the in-page confirmation fails closed', async () => {
+    const page = makePage({
+        source: DRAFT,
+        confirmChoice: 'replace',
+        beforeConfirm: (p) => {
+            p.textarea.value = 'fn main() { /* edited while deciding */ }';
+        },
+    });
+    const h = makeHarness({ page });
+    await h.send(pairingMessage(), SUBMIT_SENDER);
+    assert.equal(h.calls.ack[0].result, 'draft_changed');
+    assert.equal(page.textarea.value, 'fn main() { /* edited while deciding */ }');
+    assert.equal(page.taskSelect.value, '');
+    assert.equal(page.langSelect.value, '');
+});
+
+test('a pre-write guard refusal never rewrites untouched source fields', async () => {
+    // #935 re-audit R1: controls hold [draft-read '', payload, other].
+    // The guard refuses before any source write; the old restore
+    // rewrote every control holding the payload back to the draft —
+    // destroying content this run never touched.
+    const extraPayload = makeElement({ value: SOURCE });
+    const extraOther = makeElement({ value: 'THIRD PARTY DRAFT' });
+    const page = makePage({
+        source: '',
+        extraTextareas: [extraPayload, extraOther],
+    });
+    const h = makeHarness({ page });
+    await h.send(pairingMessage(), SUBMIT_SENDER);
+    assert.equal(h.calls.ack[0].result, 'draft_changed');
+    // Every source field keeps its exact prior bytes.
+    assert.equal(page.textarea.value, '');
+    assert.equal(extraPayload.value, SOURCE);
+    assert.equal(extraOther.value, 'THIRD PARTY DRAFT');
+    // Task/language writes from this run are restored.
+    assert.equal(page.taskSelect.value, '');
+    assert.equal(page.langSelect.value, '');
+});
+
+test('an edit landing during the read-back hash fails closed', async () => {
+    // #935 re-audit R2: the final crypto.subtle.digest await let a
+    // user edit slip between verification and `filled`. The live
+    // form is now re-resolved after the last async boundary.
+    const page = makePage({
+        source: '',
+        onDigest: async (text) => {
+            // Only the read-back hash of the just-written payload:
+            // the early payload-integrity digest runs while the
+            // textarea is still empty.
+            if (text === SOURCE && page.textarea.value === SOURCE) {
+                page.textarea.value = 'NEW EDIT DURING HASH';
+            }
+        },
+    });
+    const h = makeHarness({ page });
+    await h.send(pairingMessage(), SUBMIT_SENDER);
+    assert.equal(h.calls.ack[0].result, 'error');
+    // The user's later edit is preserved; task/language restored.
+    assert.equal(page.textarea.value, 'NEW EDIT DURING HASH');
+    assert.equal(page.taskSelect.value, '');
+    assert.equal(page.langSelect.value, '');
+});
+
+test('page-wide key input never approves the draft replacement', async () => {
+    // #935 re-audit R3: a trusted 'r' keydown targeted at the source
+    // editor must not substitute for pressing the dialog's replace
+    // button. With the document-level key path removed, only the
+    // timeout keeps the draft.
+    const page = makePage({
+        source: DRAFT,
+        confirmChoice: null,
+        onDialog: () => {
+            for (const l of page.document._keyListeners) {
+                if (l.type === 'keydown') {
+                    l.fn({ key: 'r', isTrusted: true });
+                }
+            }
+        },
+    });
+    const h = makeHarness({
+        page,
+        claimPayload: { ...PAYLOAD, confirm_timeout_ms: 1000 },
+    });
+    await h.send(pairingMessage(), SUBMIT_SENDER);
+    assert.equal(h.calls.ack[0].result, 'draft_exists');
+    assert.equal(page.textarea.value, DRAFT);
+    assert.equal(page.taskSelect.value, '');
+    assert.equal(page.langSelect.value, '');
+});
+
+test('a same-selector source field in another form is never written', async () => {
+    // #935 form-ownership counterexample 1: the submit form holds an
+    // empty source field while an unrelated form holds another empty
+    // field matching the same selector. Only the in-form field is a
+    // submit target.
+    const foreign = makeElement({ value: '' });
+    const page = makePage({ source: '', foreignTextareas: [foreign] });
+    const h = makeHarness({ page });
+    await h.send(pairingMessage(), SUBMIT_SENDER);
+    assert.equal(h.calls.ack[0].result, 'filled');
+    assert.equal(page.textarea.value, SOURCE);
+    assert.equal(foreign.value, '');
+    assert.equal(page.taskSelect.value, 'abc350_a');
+    assert.equal(page.langSelect.value, '6900');
+});
+
+test('no source control inside the submit form fails closed', async () => {
+    // #935 form-ownership counterexample 2: the submit form has no
+    // source field at all; only a foreign form's empty field matches
+    // the document-wide selector. Nothing may be written anywhere.
+    const foreign = makeElement({ value: '' });
+    const page = makePage({
+        source: '',
+        formHasSource: false,
+        foreignTextareas: [foreign],
+    });
+    const h = makeHarness({ page });
+    await h.send(pairingMessage(), SUBMIT_SENDER);
+    assert.equal(h.calls.ack[0].result, 'mismatch');
+    assert.equal(foreign.value, '');
+    assert.equal(page.textarea.value, '');
+    assert.equal(page.taskSelect.value, '');
+    assert.equal(page.langSelect.value, '');
+});
+
+test('an Ace editor outside the submit form is not a source control', async () => {
+    const foreign = makeElement({ value: '' });
+    const page = makePage({
+        source: '',
+        useAce: true,
+        aceInForm: false,
+        foreignTextareas: [foreign],
+    });
+    const h = makeHarness({ page });
+    await h.send(pairingMessage(), SUBMIT_SENDER);
+    assert.equal(h.calls.ack[0].result, 'filled');
+    // The foreign Ace editor is untouched; the in-form textarea —
+    // the actual submit mirror — receives the payload.
+    assert.equal(page.aceEditor.getValue(), '');
+    assert.equal(page.textarea.value, SOURCE);
+    assert.equal(foreign.value, '');
+});
+
+test('a source edit during task/language preparation is never overwritten', async () => {
+    const page = makePage({ source: '' });
+    // The task change handler lands a user edit after the draft was
+    // already read as empty — the pre-write guard must catch it.
+    page.taskSelect.onEvent = (ev) => {
+        if (ev && ev.type === 'change') {
+            page.textarea.value = 'NEW UNSAVED EDIT';
+        }
+    };
+    const h = makeHarness({ page });
+    await h.send(pairingMessage(), SUBMIT_SENDER);
+    assert.equal(h.calls.ack[0].result, 'draft_changed');
+    // The user's edit survives; the task/language writes are restored.
+    assert.equal(page.textarea.value, 'NEW UNSAVED EDIT');
+    assert.equal(page.taskSelect.value, '');
+    assert.equal(page.langSelect.value, '');
+});
+
+test('a language change that swaps the source control writes the live element', async () => {
+    const page = makePage({ source: '' });
+    const liveTextarea = page.document.createElement('textarea');
+    // The official page replaces the textarea when the language
+    // changes: the fill must re-resolve and write the *live* node,
+    // never the stale reference captured before the change event.
+    page.langSelect.onEvent = (ev) => {
+        if (ev && ev.type === 'change') {
+            page.document._textareas = [liveTextarea];
+            page.form._textareas = [liveTextarea];
+        }
+    };
+    const h = makeHarness({ page });
+    await h.send(pairingMessage(), SUBMIT_SENDER);
+    assert.equal(h.calls.ack[0].result, 'filled');
+    assert.equal(liveTextarea.value, SOURCE);
+    assert.equal(page.textarea.value, '');
 });
 
 test('wrong signed-in account aborts before injection', async () => {

@@ -146,6 +146,12 @@ fn drain_messages(state: &mut AppState, rx: &mpsc::Receiver<UiMsg>) {
                     browser_url,
                 };
             }
+            UiMsg::SubmitDraftConflict { message } => {
+                state.overlay = state::Overlay::SubmitFeedback {
+                    message,
+                    browser_url: None,
+                };
+            }
             UiMsg::SubmitPrepared { request, outcome } => {
                 if matches!(state.overlay, state::Overlay::SubmitPreparing { request: pending, .. } if request == pending)
                 {

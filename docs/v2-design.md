@@ -486,7 +486,21 @@ Manifest V3 拡張を通常経路、Tampermonkey userscript を上級 fallback
   top frame であること、`/settings` の署名済みアカウントが期待値と
   一致することを確認してから、MAIN world でタスク・言語・ソースを
   記入し、ソースを SHA-256 で読み戻して `filled` を ack する。
-  既存の異なるドラフトは上書きしない(`draft_exists`)。ユーザーは
+  既存の異なるドラフトは上書きしない。検出時はフォームを一切変更せず、
+  同じ document・同じ trial の公式ページ上に keep/replace/cancel の
+  ページ内確認を出す(#935)。判断はページ内でのみ行われ、CLI/TUI は
+  待機と終端結果を表示するだけで submit core を再実行しない。
+  承認フィールド(`allow_replace`/`expected_draft_sha256`)は wire に
+  存在せず、拡張側も受け取っても無視する。確認タイムアウト
+  (`confirm_timeout_ms`、既定 120 秒)は keep に解決する。置き換え
+  選択後に下書きが確認時の snapshot から変化していれば
+  `draft_changed` で fail-closed し、書き込み前後で live DOM を
+  再解決して stale element へは書かない。ソース欄は task/language
+  と同じ提出フォームに属するものだけを対象とし、別フォームの
+  同名欄は一切変更しない。提出フォーム内に実送信欄がない、または
+  一意に特定できない場合は無変異で not filled とする。改行コード差(CRLF/LF)
+  のみは同一内容として扱うが、書き込みは正規化済みの保存バイトで
+  行う。ユーザーは
   ブラウザーで認証を完了し、選択とソースを確認して自分で Submit を
   押す。atc は提出ボタンを押さず、POST も再送もしない。結果は
   `prepared`(フォーム準備済み・未送信)と `not sent`(未送信の失敗)

@@ -85,33 +85,38 @@ fn hints(state: &AppState) -> &'static [(&'static str, &'static str, FooterActio
             }
         }
         Overlay::Help => &[("Esc/q", "close", A::CloseOverlay)],
-        Overlay::None => {
-            if state.problems.is_empty() {
-                &[
-                    ("^P", "palette", A::Palette),
-                    (",", "settings", A::Settings),
-                    ("?", "help", A::Help),
-                    ("J", "join", A::Join),
-                    ("c", "contests", A::Contests),
-                    ("l", "login", A::Login),
-                    ("d", "doctor", A::Doctor),
-                    ("q", "quit", A::Quit),
-                ]
-            } else {
-                &[
-                    ("^P", "palette", A::Palette),
-                    ("t", "test", A::Test),
-                    ("s", "submit", A::Submit),
-                    ("r", "get", A::Get),
-                    ("o", "open", A::Open),
-                    ("J", "join", A::Join),
-                    ("c", "contests", A::Contests),
-                    (",", "settings", A::Settings),
-                    ("a", "follow", A::ToggleFollow),
-                    ("q", "quit", A::Quit),
-                ]
-            }
-        }
+        Overlay::None => idle_hints(state),
+    }
+}
+
+/// Idle (no overlay) footer hints: compact set when the problem list
+/// is empty, full action set otherwise.
+fn idle_hints(state: &AppState) -> &'static [(&'static str, &'static str, FooterAction)] {
+    use FooterAction as A;
+    if state.problems.is_empty() {
+        &[
+            ("^P", "palette", A::Palette),
+            (",", "settings", A::Settings),
+            ("?", "help", A::Help),
+            ("J", "join", A::Join),
+            ("c", "contests", A::Contests),
+            ("l", "login", A::Login),
+            ("d", "doctor", A::Doctor),
+            ("q", "quit", A::Quit),
+        ]
+    } else {
+        &[
+            ("^P", "palette", A::Palette),
+            ("t", "test", A::Test),
+            ("s", "submit", A::Submit),
+            ("r", "get", A::Get),
+            ("o", "open", A::Open),
+            ("J", "join", A::Join),
+            ("c", "contests", A::Contests),
+            (",", "settings", A::Settings),
+            ("a", "follow", A::ToggleFollow),
+            ("q", "quit", A::Quit),
+        ]
     }
 }
 

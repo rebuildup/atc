@@ -33,7 +33,14 @@ use crate::error::Result;
 /// fields were written and read back verified — it does *not* mean
 /// anything was submitted; the user still completes authentication
 /// and clicks Submit on the official page.
-const KNOWN_RESULTS: &[&str] = &["filled", "cancelled", "mismatch", "draft_exists", "error"];
+const KNOWN_RESULTS: &[&str] = &[
+    "filled",
+    "cancelled",
+    "mismatch",
+    "draft_exists",
+    "draft_changed",
+    "error",
+];
 
 /// One pending/claimed/acked handoff attempt.
 #[derive(Clone)]
@@ -55,7 +62,12 @@ pub struct HandoffRecord {
     pub expected_account: Option<String>,
     /// Hex SHA-256 of `source`, verified by the extension after
     /// filling so a truncated/edited write can never ack `filled`.
+    /// The digest covers the LF-normalized source — line-ending
+    /// normalization is part of the handoff identity (#935).
     pub source_sha256: String,
+    /// In-page keep/replace confirmation window in milliseconds
+    /// (#935); the extension resolves an unanswered prompt to keep.
+    pub confirm_timeout_ms: u64,
     /// Lifecycle state.
     pub status: HandoffStatus,
 }
@@ -75,6 +87,10 @@ pub enum HandoffStatus {
         result: String,
         /// SHA-256 the extension read back, when reported.
         source_sha256: Option<String>,
+        /// SHA-256 of the draft observed at decision time, reported
+        /// with `draft_exists`/`draft_changed` so the CLI/TUI conflict
+        /// report can name the exact draft the user kept (#935).
+        draft_sha256: Option<String>,
         /// Short machine-safe detail (no source, no secrets).
         detail: Option<String>,
     },
@@ -103,6 +119,8 @@ pub struct HandoffRequest {
     pub expected_account: Option<String>,
     /// See [`HandoffRecord`].
     pub source_sha256: String,
+    /// See [`HandoffRecord`].
+    pub confirm_timeout_ms: u64,
 }
 
 /// Drops records older than [`HANDOFF_TTL_MS`]; called under the
@@ -143,6 +161,7 @@ fn create_state(state: &Shared, req: HandoffRequest) -> std::result::Result<Stri
             .expected_account
             .as_deref()
             .is_some_and(|a| !safe_id(a, 64))
+        || !(1_000..=600_000).contains(&req.confirm_timeout_ms)
     {
         return Err((400, "invalid handoff payload".to_owned()));
     }
@@ -166,6 +185,7 @@ fn create_state(state: &Shared, req: HandoffRequest) -> std::result::Result<Stri
             source: req.source,
             expected_account: req.expected_account,
             source_sha256: req.source_sha256,
+            confirm_timeout_ms: req.confirm_timeout_ms,
             status: HandoffStatus::Pending,
         },
     );
@@ -177,6 +197,12 @@ fn create_state(state: &Shared, req: HandoffRequest) -> std::result::Result<Stri
 pub(super) fn route_create(state: &Shared, body: &[u8], stream: &mut TcpStream) -> Result<()> {
     let parsed = serde_json::from_slice::<Value>(body).ok().and_then(|v| {
         let get = |key: &str| v.get(key).and_then(Value::as_str).map(str::to_owned);
+        // `confirm_timeout_ms` present-but-not-a-number must fail the
+        // parse (→ 400), never silently degrade to the default.
+        let confirm_timeout_ms = match v.get("confirm_timeout_ms") {
+            None | Some(Value::Null) => 120_000,
+            Some(val) => val.as_u64()?,
+        };
         Some(HandoffRequest {
             contest: get("contest")?,
             task: get("task")?,
@@ -185,6 +211,7 @@ pub(super) fn route_create(state: &Shared, body: &[u8], stream: &mut TcpStream) 
             source: get("source")?,
             expected_account: get("expected_account"),
             source_sha256: get("source_sha256")?,
+            confirm_timeout_ms,
         })
     });
     match parsed {
@@ -220,6 +247,7 @@ pub(super) fn route_status(query: &str, state: &Shared, stream: &mut TcpStream) 
         HandoffStatus::Done {
             result,
             source_sha256,
+            draft_sha256,
             detail,
         } => write_json(
             stream,
@@ -227,6 +255,7 @@ pub(super) fn route_status(query: &str, state: &Shared, stream: &mut TcpStream) 
             &json!({
                 "status": result,
                 "source_sha256": source_sha256,
+                "draft_sha256": draft_sha256,
                 "detail": detail,
             }),
         ),
@@ -266,12 +295,13 @@ pub(super) fn route_claim(state: &Shared, body: &[u8], stream: &mut TcpStream) -
             "source": record.source,
             "expected_account": record.expected_account,
             "source_sha256": record.source_sha256,
+            "confirm_timeout_ms": record.confirm_timeout_ms,
         }),
     )
 }
 
 /// `POST /submit/handoff/ack` `{trial, result, source_sha256?,
-/// detail?}`: records the extension's outcome exactly once. A second
+/// draft_sha256?, detail?}`: records the extension's outcome exactly once. A second
 /// ack (or an ack for a pending/unknown trial) is rejected so a
 /// stale tab can never overwrite the real outcome.
 pub(super) fn route_ack(state: &Shared, body: &[u8], stream: &mut TcpStream) -> Result<()> {
@@ -290,9 +320,14 @@ pub(super) fn route_ack(state: &Shared, body: &[u8], stream: &mut TcpStream) -> 
             .and_then(Value::as_str)
             .filter(|s| sha256_hex(s))
             .map(str::to_owned);
-        Some((trial, result, sha, detail))
+        let draft_sha = v
+            .get("draft_sha256")
+            .and_then(Value::as_str)
+            .filter(|s| sha256_hex(s))
+            .map(str::to_owned);
+        Some((trial, result, sha, draft_sha, detail))
     });
-    let Some((trial, result, sha, detail)) = parsed else {
+    let Some((trial, result, sha, draft_sha, detail)) = parsed else {
         return write_json(stream, 400, &json!({"error": "invalid ack"}));
     };
     let mut guard = state
@@ -309,6 +344,7 @@ pub(super) fn route_ack(state: &Shared, body: &[u8], stream: &mut TcpStream) -> 
     record.status = HandoffStatus::Done {
         result,
         source_sha256: sha,
+        draft_sha256: draft_sha,
         detail,
     };
     write_json(stream, 200, &json!({"ok": true}))
