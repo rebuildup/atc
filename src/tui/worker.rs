@@ -39,13 +39,11 @@ pub enum UiMsg {
         /// Pairing URL the user may open (TTL-bound, loopback-only).
         browser_url: Option<String>,
     },
-    /// The official form holds a different draft: nothing was sent
-    /// or changed; the user must choose keep or replace (#935).
-    SubmitDraftChoice {
-        /// Pinned plan the replace choice re-submits.
-        plan: Arc<SubmitPlan>,
-        /// SHA-256 binding the approved draft; `None` = keep only.
-        draft_sha256: Option<String>,
+    /// The official form kept a different draft at the in-page
+    /// confirmation: nothing was sent or changed (#935).
+    SubmitDraftConflict {
+        /// Human-readable explanation and next step.
+        message: String,
     },
     /// Result of checking the official form before TUI confirmation.
     SubmitPrepared {
@@ -95,14 +93,6 @@ pub enum Job {
     },
     /// Execute the exact TUI-confirmed submission.
     Submit(Arc<SubmitPlan>),
-    /// Re-run a confirmed submission with an approved draft
-    /// replacement on the official form (#935).
-    SubmitReplace {
-        /// Pinned plan.
-        plan: Arc<SubmitPlan>,
-        /// SHA-256 of the draft the user approved replacing.
-        draft_sha256: String,
-    },
     /// `atc join <target>`.
     Join {
         /// Contest id or problem reference.
@@ -162,9 +152,7 @@ impl Job {
                 format!("prepare {}", problem.as_deref().unwrap_or("solution"))
             }
             Self::PrepareSubmit { problem, .. } => format!("check {}", problem.key()),
-            Self::Submit(plan) | Self::SubmitReplace { plan, .. } => {
-                format!("submit {}", plan.problem.key())
-            }
+            Self::Submit(plan) => format!("submit {}", plan.problem.key()),
             Self::Join { target } => format!("join {target}"),
             Self::Get { problem } => {
                 format!("get {}", problem.as_deref().unwrap_or("all"))
@@ -223,11 +211,7 @@ pub fn spawn(project: WorkspaceRoot, job: Job, tx: Sender<UiMsg>) {
                 _ if silent => {}
                 // Submit jobs report their own outcome inside run_job.
                 Ok(Ok(()))
-                    if job.builds()
-                        || matches!(
-                            job,
-                            Job::RustUpdate { .. } | Job::Submit(_) | Job::SubmitReplace { .. }
-                        ) => {}
+                    if job.builds() || matches!(job, Job::RustUpdate { .. } | Job::Submit(_)) => {}
                 Ok(Ok(())) => send(
                     &tx,
                     UiMsg::Toast {
@@ -235,7 +219,7 @@ pub fn spawn(project: WorkspaceRoot, job: Job, tx: Sender<UiMsg>) {
                         text: format!("{label} finished"),
                     },
                 ),
-                Ok(Err(err)) if matches!(job, Job::Submit(_) | Job::SubmitReplace { .. }) => {
+                Ok(Err(err)) if matches!(job, Job::Submit(_)) => {
                     send(&tx, UiMsg::SubmitFailed(err));
                 }
                 Ok(Err(err)) => send(

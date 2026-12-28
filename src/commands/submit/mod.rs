@@ -10,11 +10,8 @@ pub(crate) use handoff::PreparedHandoff;
 pub(crate) use preflight::plan_for_fixture;
 pub(crate) use preflight::{SubmitPlan, TOOLCHAIN_STATUS, prepare_confirmation};
 
-use report::{
-    DraftChoice, draft_conflict_choice, report_draft_conflict, report_prepared, report_submitted,
-};
+use report::{report_draft_conflict, report_prepared, report_submitted};
 
-use std::io::{self, IsTerminal};
 use std::time::{Duration, Instant};
 
 use crate::atcoder;
@@ -31,9 +28,9 @@ use crate::workspace::scope::{require_root, scope_here, select_problem};
 /// authentication yields [`SubmitOutcome::PreparedHandoff`] — the
 /// official form was filled and verified in the browser, but nothing
 /// was submitted (#874). When the form already holds a *different*
-/// draft the outcome is [`SubmitOutcome::DraftConflict`]: nothing on
-/// the form was changed and the user must explicitly choose keep or
-/// replace (#935).
+/// draft the outcome is [`SubmitOutcome::DraftConflict`]: the user
+/// kept the draft in the browser's in-page confirmation and nothing
+/// on the form was changed (#935).
 #[derive(Debug)]
 pub(crate) enum SubmitOutcome {
     /// Submission `POST`ed and the judge verdict observed.
@@ -41,35 +38,33 @@ pub(crate) enum SubmitOutcome {
     /// Browser handoff prepared the official form; the user must
     /// complete authentication and click Submit themselves.
     PreparedHandoff(PreparedHandoff),
-    /// The official form holds a different draft; nothing was sent
-    /// or changed. Carries what the keep/replace choice needs.
+    /// The official form holds a different draft the user kept at the
+    /// in-page confirmation; nothing was sent or changed.
     DraftConflict(DraftConflict),
 }
 
 /// Optional authorizations carried into one submit attempt: the
-/// TUI-pinned confirmation plan and/or a draft-replace approval for
-/// the browser handoff (#935).
+/// TUI-pinned confirmation plan. A draft keep/replace decision is
+/// never carried here — it is made by the user inside the official
+/// page on the same document and trial (#935 re-audit).
 #[derive(Clone, Copy, Default)]
 pub(crate) struct SubmitApproval<'a> {
     /// TUI-confirmed plan re-verified before sending.
     pub confirmed: Option<&'a SubmitPlan>,
-    /// SHA-256 of the official-form draft the user approved
-    /// replacing; `None` keeps the no-overwrite contract.
-    pub draft: Option<&'a str>,
 }
 
-/// A draft conflict on the official submit form (#935): the
-/// extension observed source different from the saved file and
-/// changed nothing.
+/// A draft conflict on the official submit form (#935): the user
+/// kept the existing browser draft at the in-page confirmation (or
+/// let it time out); nothing was sent or changed. Carries the
+/// observed draft hash for reporting.
 #[derive(Debug)]
 pub(crate) struct DraftConflict {
     /// The submitted problem.
     pub problem: ProblemRef,
     /// Official language display name used.
     pub language: String,
-    /// SHA-256 of the LF-normalized observed draft — binds a replace
-    /// approval to exactly this draft. `None` when the extension did
-    /// not report one, in which case replacement cannot be approved.
+    /// SHA-256 of the LF-normalized observed draft the user kept —
+    /// identifies the exact draft for the conflict report.
     pub draft_sha256: Option<String>,
 }
 
@@ -107,43 +102,23 @@ pub fn run(problem: Option<&str>, language: Option<&str>, json: bool) -> Result<
     let scope = scope_here(&root)?;
     let started = Instant::now();
     let spinner = ui.spinner("fetching submit form");
-    // Draft conflicts (#935) get one explicit keep/replace choice on
-    // a TTY; every other path (pipe, `--json`, EOF, missing draft
-    // hash) keeps the draft — the unsafe overwrite is never taken
-    // silently.
-    let interactive = !json && io::stdin().is_terminal() && io::stdout().is_terminal();
-    let mut approval: Option<String> = None;
-    let outcome = loop {
-        let result = submit_solution(
-            &root,
-            &scope,
-            problem,
-            language,
-            SubmitApproval {
-                confirmed: None,
-                draft: approval.as_deref(),
-            },
-            &|phase| spinner.set_phase(phase),
-            &|note| {
-                if !json {
-                    spinner.println(&ui.dim(note));
-                }
-            },
-        )?;
-        match result {
-            SubmitOutcome::DraftConflict(conflict) if approval.is_none() => {
-                match draft_conflict_choice(ui, &conflict, interactive) {
-                    DraftChoice::Replace(sha) => approval = Some(sha),
-                    DraftChoice::Keep => {
-                        spinner.finish();
-                        report_draft_conflict(ui, json, &conflict, interactive);
-                        return Ok(());
-                    }
-                }
+    // A different existing draft is decided by the user inside the
+    // official page itself (#935 re-audit): the CLI/TUI only reflects
+    // the waiting state and the terminal outcome — it never re-runs
+    // the submit core to carry a replace approval.
+    let outcome = submit_solution(
+        &root,
+        &scope,
+        problem,
+        language,
+        SubmitApproval { confirmed: None },
+        &|phase| spinner.set_phase(phase),
+        &|note| {
+            if !json {
+                spinner.println(&ui.dim(note));
             }
-            other => break other,
-        }
-    };
+        },
+    )?;
     spinner.finish();
 
     match outcome {
@@ -154,10 +129,9 @@ pub fn run(problem: Option<&str>, language: Option<&str>, json: bool) -> Result<
             report_prepared(ui, json, &prepared, started.elapsed());
         }
         SubmitOutcome::DraftConflict(conflict) => {
-            // Reached when the replace retry conflicted again, or
-            // when the choice could not be prompted — the draft was
-            // kept either way.
-            report_draft_conflict(ui, json, &conflict, interactive);
+            // Reached when the in-page confirmation kept or timed out
+            // the existing draft — nothing on the form was changed.
+            report_draft_conflict(ui, json, &conflict);
         }
     }
     Ok(())
@@ -167,9 +141,7 @@ pub fn run(problem: Option<&str>, language: Option<&str>, json: bool) -> Result<
 ///
 /// `phase` receives progress updates; `note` receives human-readable notices.
 ///
-/// `approval.confirmed` re-verifies a TUI-pinned plan;
-/// `approval.draft` is the draft SHA-256 the user approved
-/// replacing on the official form (#935).
+/// `approval.confirmed` re-verifies a TUI-pinned plan.
 ///
 /// # Errors
 ///
@@ -237,7 +209,6 @@ fn submit_solution_inner(
     note: &(dyn Fn(&str) + Sync),
 ) -> Result<SubmitOutcome> {
     let confirmed = approval.confirmed;
-    let draft_approval = approval.draft;
     let started = Instant::now();
     let problem = select_problem(scope, problem).map_err(not_sent)?;
     let config = crate::config::load_config(root);
@@ -269,7 +240,7 @@ fn submit_solution_inner(
         // extension, which fills the official form for the user to
         // authenticate and submit themselves.
         phase("official form requires browser authentication");
-        match handoff::run(root, &plan, &client, draft_approval, phase, note)? {
+        match handoff::run(root, &plan, &client, phase, note)? {
             handoff::HandoffResult::Prepared(prepared) => {
                 return Ok(SubmitOutcome::PreparedHandoff(*prepared));
             }

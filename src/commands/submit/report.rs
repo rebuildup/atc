@@ -1,8 +1,6 @@
-//! Human/JSON rendering and the draft-conflict keep/replace choice
-//! for `atc submit` (#935). Kept apart from [`super`] so the command
-//! core stays under the module size cap.
+//! Human/JSON rendering for `atc submit` outcomes (#935). Kept apart
+//! from [`super`] so the command core stays under the module size cap.
 
-use std::io::{self, Write};
 use std::time::Duration;
 
 use serde_json::json;
@@ -84,62 +82,9 @@ pub(super) fn report_prepared(ui: Ui, json: bool, prepared: &PreparedHandoff, el
     });
 }
 
-/// The user's answer to a draft conflict (#935).
-pub(super) enum DraftChoice {
-    /// Leave the browser draft untouched; nothing was sent.
-    Keep,
-    /// Overwrite the observed draft with the saved source; carries
-    /// the approved draft SHA-256.
-    Replace(String),
-}
-
-/// Prompts for the keep/replace choice on a TTY. Without an
-/// interactive terminal, without `--json`, or when the extension
-/// reported no draft hash (an approval could not be bound), the
-/// answer is always keep.
-pub(super) fn draft_conflict_choice(
-    ui: Ui,
-    conflict: &DraftConflict,
-    interactive: bool,
-) -> DraftChoice {
-    let Some(sha) = conflict.draft_sha256.clone() else {
-        return DraftChoice::Keep;
-    };
-    if !interactive {
-        return DraftChoice::Keep;
-    }
-    println!(
-        "{}",
-        ui.dim(&format!(
-            "the official form for {} already contains a different draft; nothing was changed",
-            conflict.problem.key()
-        ))
-    );
-    print!(
-        "  {} keep the draft and stop · {} replace it with the saved source: ",
-        ui.cyan("[k]"),
-        ui.cyan("[r]")
-    );
-    let _ = io::stdout().flush();
-    let mut line = String::new();
-    if io::stdin().read_line(&mut line).is_err() {
-        return DraftChoice::Keep;
-    }
-    match line.trim().to_ascii_lowercase().as_str() {
-        "r" | "replace" | "yes" => DraftChoice::Replace(sha),
-        _ => DraftChoice::Keep,
-    }
-}
-
-/// Reports the kept-draft outcome: the form was never touched and
-/// nothing was sent. Shared by the prompt path, the non-interactive
-/// path, and a second conflict after a replace retry.
-pub(super) fn report_draft_conflict(
-    ui: Ui,
-    json: bool,
-    conflict: &DraftConflict,
-    interactive: bool,
-) {
+/// Reports the kept-draft outcome: the in-page confirmation kept the
+/// browser draft (or timed out) and nothing was sent or changed.
+pub(super) fn report_draft_conflict(ui: Ui, json: bool, conflict: &DraftConflict) {
     if json {
         emit(
             true,
@@ -171,20 +116,12 @@ pub(super) fn report_draft_conflict(
             conflict.language
         ))
     );
-    if interactive {
-        println!(
-            "{}",
-            ui.dim(
-                "rerun `atc submit` to choose replace, or edit the draft in the browser yourself"
-            )
-        );
-    } else {
-        println!(
-            "{}",
-            ui.dim(
-                "no interactive terminal was available for the keep/replace choice; \
-                 rerun `atc submit` in a terminal to choose"
-            )
-        );
-    }
+    println!(
+        "{}",
+        ui.dim(
+            "the keep/replace choice is made in the browser's in-page confirmation; \
+             to prepare the saved source instead, edit or clear the draft there and \
+             run `atc submit` again"
+        )
+    );
 }

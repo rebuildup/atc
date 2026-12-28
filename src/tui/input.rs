@@ -251,8 +251,7 @@ fn handle_overlay_key(state: &mut AppState, project: &WorkspaceRoot, key: KeyEve
         Overlay::Profile { tab, item, input } => profile::handle(state, key, tab, item, input),
         Overlay::SubmitPreparing { .. }
         | Overlay::SubmitConfirm(_)
-        | Overlay::SubmitFeedback { .. }
-        | Overlay::SubmitDraftChoice { .. } => submit::handle(state, key),
+        | Overlay::SubmitFeedback { .. } => submit::handle(state, key),
         Overlay::Doctor | Overlay::Help => {
             if matches!(key.code, KeyCode::Esc | KeyCode::Char('q')) {
                 state.overlay = Overlay::None;

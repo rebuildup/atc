@@ -43,17 +43,16 @@ pub(crate) struct PreparedHandoff {
 }
 
 /// Terminal result of [`run`]: either the form was prepared and
-/// verified, or the official form holds a *different* draft and the
-/// user has not (yet) approved replacing it (#935).
+/// verified, or the user kept a different existing draft at the
+/// in-page confirmation (#935).
 #[derive(Debug)]
 pub(crate) enum HandoffResult {
     /// Form fields written and read-back verified; not submitted.
     /// Boxed: `PreparedHandoff` is large next to `DraftConflict`.
     Prepared(Box<PreparedHandoff>),
-    /// The form already held different source; nothing was changed.
-    /// `draft_sha256` binds a later replace approval to the exact
-    /// draft observed (`None` when the extension did not report one —
-    /// an approval cannot be bound in that case).
+    /// The form already held different source and the in-page
+    /// confirmation kept it; nothing was changed. `draft_sha256`
+    /// identifies the exact draft the user kept for reporting.
     DraftConflict {
         /// SHA-256 of the LF-normalized observed draft.
         draft_sha256: Option<String>,
@@ -69,15 +68,15 @@ pub(crate) enum HandoffOutcome {
     Cancelled,
     /// Page/form/account did not match the expected target.
     Mismatch,
-    /// The form already held different source; nothing overwritten.
-    /// Carries the observed draft hash so the CLI/TUI can offer a
-    /// bound replace approval (#935).
+    /// The form already held different source; the in-page
+    /// confirmation kept it (or timed out). Carries the observed
+    /// draft hash for the conflict report (#935).
     DraftExists {
         /// SHA-256 of the LF-normalized observed draft, when reported.
         draft_sha256: Option<String>,
     },
-    /// A replace approval was supplied but the draft no longer
-    /// matches the approved hash; nothing was overwritten.
+    /// The draft drifted from the snapshot shown at the in-page
+    /// confirmation; nothing was overwritten.
     DraftChanged,
     /// Extension-side failure.
     Error,
@@ -105,18 +104,21 @@ const POLL_TIMEOUT: Duration = Duration::from_secs(9 * 60 + 30);
 /// Fragment expiry shown to the extension (ms epoch), matching the
 /// bridge record TTL.
 const FRAGMENT_TTL_MS: u64 = 10 * 60 * 1000;
+/// In-page keep/replace confirmation window. When it lapses the
+/// extension resolves to keep — the safe outcome — and reports the
+/// observed draft hash for the CLI/TUI conflict report.
+const CONFIRM_TIMEOUT_MS: u64 = 120_000;
 
 /// Runs the handoff flow for a `requires_browser` form. Returns the
-/// prepared report on `filled`; a different existing draft surfaces
-/// as [`HandoffResult::DraftConflict`] so the caller can offer an
-/// explicit keep/replace choice; every other terminal state is a
-/// `not sent` error carrying the problem URL and manual copy
-/// instructions.
+/// prepared report on `filled`; a different existing draft the user
+/// kept surfaces as [`HandoffResult::DraftConflict`]; every other
+/// terminal state is a `not sent` error carrying the problem URL and
+/// manual copy instructions.
 ///
-/// `replace_approval` is the draft SHA-256 the user approved
-/// replacing (#935): it is forwarded to the extension as
-/// `allow_replace` + `expected_draft_sha256`, binding the overwrite
-/// to the exact draft observed at decision time.
+/// The keep/replace decision for a different existing draft is made
+/// by the user inside the official page itself (#935 re-audit): the
+/// extension shows an in-page confirmation on the same document and
+/// trial, so no approval ever travels through CLI/TUI or the bridge.
 ///
 /// # Errors
 ///
@@ -126,7 +128,6 @@ pub(crate) fn run(
     root: &WorkspaceRoot,
     plan: &SubmitPlan,
     client: &Client,
-    replace_approval: Option<&str>,
     phase: &(dyn Fn(&str) + Sync),
     note: &(dyn Fn(&str) + Sync),
 ) -> Result<HandoffResult> {
@@ -175,7 +176,6 @@ pub(crate) fn run(
         plan,
         &normalized,
         &source_sha256,
-        replace_approval,
         expected_account.as_deref(),
     )
     .map_err(|err| handoff_setup_error(&plan.problem, &plan.language, err))?;
@@ -253,8 +253,8 @@ fn outcome_error(
                 .to_owned()
         }
         HandoffOutcome::DraftChanged => {
-            "the browser draft changed after the replace approval; nothing was overwritten — \
-             check the submit tab atc opened, then run `atc submit` again to re-verify and choose"
+            "the browser draft changed during the in-page confirmation; nothing was \
+             overwritten — check the submit tab atc opened, then run `atc submit` again"
                 .to_owned()
         }
         HandoffOutcome::Error => "the browser extension reported an error".to_owned(),
@@ -311,14 +311,14 @@ fn get(info: &BridgeInfo, path: &str) -> Result<(u16, Option<Value>)> {
 }
 
 /// `POST /submit/handoff` on the (owned or remote) bridge. `source`
-/// is the LF-normalized text; `replace_approval` binds a user
-/// decision to overwrite a different existing draft (#935).
+/// is the LF-normalized text. No draft-replace approval is ever sent:
+/// the keep/replace decision happens inside the official page on the
+/// same document and trial (#935 re-audit).
 fn create_handoff(
     info: &BridgeInfo,
     plan: &SubmitPlan,
     source: &str,
     source_sha256: &str,
-    replace_approval: Option<&str>,
     expected_account: Option<&str>,
 ) -> std::result::Result<String, String> {
     let mut body = json!({
@@ -328,11 +328,8 @@ fn create_handoff(
         "language_name": plan.language.name,
         "source": source,
         "source_sha256": source_sha256,
-        "allow_replace": replace_approval.is_some(),
+        "confirm_timeout_ms": CONFIRM_TIMEOUT_MS,
     });
-    if let Some(approval) = replace_approval {
-        body["expected_draft_sha256"] = json!(approval);
-    }
     if let Some(account) = expected_account {
         body["expected_account"] = json!(account);
     }

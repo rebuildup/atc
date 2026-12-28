@@ -126,17 +126,7 @@ pub(super) fn run_job(
             );
         }
         Job::Submit(plan) => {
-            submit::run_submit(project, &scope, plan, &job.label(), None, tx)?;
-        }
-        Job::SubmitReplace { plan, draft_sha256 } => {
-            submit::run_submit(
-                project,
-                &scope,
-                plan,
-                &job.label(),
-                Some(draft_sha256.as_str()),
-                tx,
-            )?;
+            submit::run_submit(project, &scope, plan, &job.label(), tx)?;
         }
         Job::Join { target } => {
             commands::join::join_target(project, target, noop, &|note| forward_note(tx, note))?;

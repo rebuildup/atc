@@ -65,14 +65,9 @@ pub struct HandoffRecord {
     /// The digest covers the LF-normalized source — line-ending
     /// normalization is part of the handoff identity (#935).
     pub source_sha256: String,
-    /// User-approved draft replacement (#935): when true the
-    /// extension may overwrite a *different* existing draft, bound
-    /// to [`Self::expected_draft_sha256`].
-    pub allow_replace: bool,
-    /// SHA-256 of the LF-normalized draft the user approved
-    /// replacing; the extension refuses to write when the observed
-    /// draft no longer matches.
-    pub expected_draft_sha256: Option<String>,
+    /// In-page keep/replace confirmation window in milliseconds
+    /// (#935); the extension resolves an unanswered prompt to keep.
+    pub confirm_timeout_ms: u64,
     /// Lifecycle state.
     pub status: HandoffStatus,
 }
@@ -93,8 +88,8 @@ pub enum HandoffStatus {
         /// SHA-256 the extension read back, when reported.
         source_sha256: Option<String>,
         /// SHA-256 of the draft observed at decision time, reported
-        /// with `draft_exists`/`draft_changed` so the CLI can bind a
-        /// replace approval to exactly that draft (#935).
+        /// with `draft_exists`/`draft_changed` so the CLI/TUI conflict
+        /// report can name the exact draft the user kept (#935).
         draft_sha256: Option<String>,
         /// Short machine-safe detail (no source, no secrets).
         detail: Option<String>,
@@ -125,9 +120,7 @@ pub struct HandoffRequest {
     /// See [`HandoffRecord`].
     pub source_sha256: String,
     /// See [`HandoffRecord`].
-    pub allow_replace: bool,
-    /// See [`HandoffRecord`].
-    pub expected_draft_sha256: Option<String>,
+    pub confirm_timeout_ms: u64,
 }
 
 /// Drops records older than [`HANDOFF_TTL_MS`]; called under the
@@ -168,13 +161,7 @@ fn create_state(state: &Shared, req: HandoffRequest) -> std::result::Result<Stri
             .expected_account
             .as_deref()
             .is_some_and(|a| !safe_id(a, 64))
-        // A draft-hash binding without the replace flag is a
-        // malformed approval — fail closed (#935).
-        || (req.expected_draft_sha256.is_some() && !req.allow_replace)
-        || req
-            .expected_draft_sha256
-            .as_deref()
-            .is_some_and(|s| !sha256_hex(s))
+        || !(1_000..=600_000).contains(&req.confirm_timeout_ms)
     {
         return Err((400, "invalid handoff payload".to_owned()));
     }
@@ -198,8 +185,7 @@ fn create_state(state: &Shared, req: HandoffRequest) -> std::result::Result<Stri
             source: req.source,
             expected_account: req.expected_account,
             source_sha256: req.source_sha256,
-            allow_replace: req.allow_replace,
-            expected_draft_sha256: req.expected_draft_sha256,
+            confirm_timeout_ms: req.confirm_timeout_ms,
             status: HandoffStatus::Pending,
         },
     );
@@ -211,11 +197,11 @@ fn create_state(state: &Shared, req: HandoffRequest) -> std::result::Result<Stri
 pub(super) fn route_create(state: &Shared, body: &[u8], stream: &mut TcpStream) -> Result<()> {
     let parsed = serde_json::from_slice::<Value>(body).ok().and_then(|v| {
         let get = |key: &str| v.get(key).and_then(Value::as_str).map(str::to_owned);
-        // `expected_draft_sha256` present-but-not-a-string must fail
-        // the parse (→ 400), never silently degrade to "absent".
-        let expected_draft_sha256 = match v.get("expected_draft_sha256") {
-            None | Some(Value::Null) => None,
-            Some(val) => Some(val.as_str()?.to_owned()),
+        // `confirm_timeout_ms` present-but-not-a-number must fail the
+        // parse (→ 400), never silently degrade to the default.
+        let confirm_timeout_ms = match v.get("confirm_timeout_ms") {
+            None | Some(Value::Null) => 120_000,
+            Some(val) => val.as_u64()?,
         };
         Some(HandoffRequest {
             contest: get("contest")?,
@@ -225,11 +211,7 @@ pub(super) fn route_create(state: &Shared, body: &[u8], stream: &mut TcpStream) 
             source: get("source")?,
             expected_account: get("expected_account"),
             source_sha256: get("source_sha256")?,
-            allow_replace: v
-                .get("allow_replace")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            expected_draft_sha256,
+            confirm_timeout_ms,
         })
     });
     match parsed {
@@ -313,8 +295,7 @@ pub(super) fn route_claim(state: &Shared, body: &[u8], stream: &mut TcpStream) -
             "source": record.source,
             "expected_account": record.expected_account,
             "source_sha256": record.source_sha256,
-            "allow_replace": record.allow_replace,
-            "expected_draft_sha256": record.expected_draft_sha256,
+            "confirm_timeout_ms": record.confirm_timeout_ms,
         }),
     )
 }
