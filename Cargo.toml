@@ -41,7 +41,7 @@ url = "2"
 ring = "0.17"
 getrandom = "0.3"
 ratatui = { version = "0.30.2", features = ["unstable-rendered-line-info"] }
-crossterm = "0.28"
+crossterm = "0.29"
 fs4 = "1.1.1"
 tempfile = "3"
 
