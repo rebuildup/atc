@@ -27,6 +27,11 @@ pub(super) fn serve(
     while !shutdown.load(Ordering::Relaxed) {
         match listener.accept() {
             Ok((stream, _)) => {
+                // Accepted sockets can inherit the listener's
+                // nonblocking flag on BSD-derived platforms; the
+                // handler relies on blocking reads plus
+                // SO_RCVTIMEO, so pin the mode explicitly.
+                let _ = stream.set_nonblocking(false);
                 let state = Arc::clone(&state);
                 let service_token = service_token.clone();
                 let state_token = state_token.clone();
@@ -35,7 +40,19 @@ pub(super) fn serve(
                     let _ = handle(stream, &state, &service_token, &state_token, &handoff_token);
                 });
             }
-            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+            // Transient accept failures must not kill the bridge:
+            // a client that resets between connect and accept
+            // surfaces as ConnectionAborted/Interrupted on some
+            // platforms, and WouldBlock is the normal poll tick.
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    std::io::ErrorKind::WouldBlock
+                        | std::io::ErrorKind::ConnectionAborted
+                        | std::io::ErrorKind::Interrupted
+                        | std::io::ErrorKind::TimedOut
+                ) =>
+            {
                 std::thread::sleep(Duration::from_millis(100));
             }
             Err(_) => break,
