@@ -486,7 +486,13 @@ Manifest V3 拡張を通常経路、Tampermonkey userscript を上級 fallback
   top frame であること、`/settings` の署名済みアカウントが期待値と
   一致することを確認してから、MAIN world でタスク・言語・ソースを
   記入し、ソースを SHA-256 で読み戻して `filled` を ack する。
-  既存の異なるドラフトは上書きしない(`draft_exists`)。ユーザーは
+  既存の異なるドラフトは上書きしない。検出時はフォームを一切変更せず
+  `draft_exists` と観測した下書きの `draft_sha256` を返す(#935)。
+  ユーザーは「下書きを残す」か「保存済みソースで置き換える」を選べ、
+  置き換えは `allow_replace` と `expected_draft_sha256` の組でのみ
+  許可され、観測後に下書きが変化していれば `draft_changed` で
+  fail-closed する。改行コード差(CRLF/LF)のみは同一内容として扱う。
+  非対話・JSON 出力・ハッシュ不明時は常に keep。ユーザーは
   ブラウザーで認証を完了し、選択とソースを確認して自分で Submit を
   押す。atc は提出ボタンを押さず、POST も再送もしない。結果は
   `prepared`(フォーム準備済み・未送信)と `not sent`(未送信の失敗)
