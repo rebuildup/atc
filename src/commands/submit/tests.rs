@@ -12,7 +12,7 @@ use crate::workspace::init_project;
 use crate::workspace::scope::ScopeKind;
 use crate::workspace::{ContestProject, ProblemInfo, Scope};
 
-use super::submit_solution_inner;
+use super::{SubmitApproval, submit_solution_inner};
 
 fn parsed_form(task: &str, options: &str, extra: &str) -> crate::parse::submit::SubmitForm {
     crate::parse::submit::parse_submit_form(&format!(
@@ -324,8 +324,16 @@ fn linked_source_is_refused_before_any_client_or_post() {
     // `submit_solution_inner` verifies the problem boundary before
     // `Client::new`/`ensure_authenticated` — the sentinel bytes can
     // never become a POST body and no request is ever attempted.
-    let err = submit_solution_inner(&root, &scope, Some("a"), None, None, &|_| {}, &|_| {})
-        .expect_err("linked source must be refused");
+    let err = submit_solution_inner(
+        &root,
+        &scope,
+        Some("a"),
+        None,
+        SubmitApproval::default(),
+        &|_| {},
+        &|_| {},
+    )
+    .expect_err("linked source must be refused");
     assert!(err.to_string().contains("symlink/junction"), "{err}");
 }
 
@@ -371,8 +379,16 @@ fn linked_problem_metadata_is_refused_before_any_client_or_post() {
             problem,
         },
     };
-    let err = submit_solution_inner(&root, &scope, None, None, None, &|_| {}, &|_| {})
-        .expect_err("linked metadata must be refused");
+    let err = submit_solution_inner(
+        &root,
+        &scope,
+        None,
+        None,
+        SubmitApproval::default(),
+        &|_| {},
+        &|_| {},
+    )
+    .expect_err("linked metadata must be refused");
     assert!(err.to_string().contains("symlink/junction"), "{err}");
 }
 
@@ -389,7 +405,15 @@ fn junctioned_source_dir_is_refused_before_any_client_or_post() {
     // `Client` exists even though problem metadata resolves cleanly.
     crate::workspace::boundary::junction_for_test(&package.join("src"), &outside);
 
-    let err = submit_solution_inner(&root, &scope, Some("a"), None, None, &|_| {}, &|_| {})
-        .expect_err("junctioned case dir must be refused");
+    let err = submit_solution_inner(
+        &root,
+        &scope,
+        Some("a"),
+        None,
+        SubmitApproval::default(),
+        &|_| {},
+        &|_| {},
+    )
+    .expect_err("junctioned case dir must be refused");
     assert!(err.to_string().contains("symlink/junction"), "{err}");
 }

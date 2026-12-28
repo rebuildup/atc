@@ -1222,6 +1222,7 @@ const HANDOFF_RESULTS = new Set([
     'cancelled',
     'mismatch',
     'draft_exists',
+    'draft_changed',
     'error',
 ]);
 // trial -> 'running' | 'done': in-memory dedupe so a re-sent pairing
@@ -1266,7 +1267,15 @@ function validHandoffPayload(p) {
         (p.expected_account === undefined ||
             p.expected_account === null ||
             (typeof p.expected_account === 'string' &&
-                /^[A-Za-z0-9_-]+$/.test(p.expected_account)))
+                /^[A-Za-z0-9_-]+$/.test(p.expected_account))) &&
+        // Draft-replace approval fields (#935): optional, but when
+        // present they must be well-formed — a malformed approval
+        // must never widen what the fill may overwrite.
+        (p.allow_replace === undefined || typeof p.allow_replace === 'boolean') &&
+        (p.expected_draft_sha256 === undefined ||
+            p.expected_draft_sha256 === null ||
+            (typeof p.expected_draft_sha256 === 'string' &&
+                /^[0-9a-f]{64}$/.test(p.expected_draft_sha256)))
     );
 }
 
@@ -1311,6 +1320,12 @@ async function ackHandoff(pairing, outcome) {
     const body = { trial: pairing.trial, result };
     if (typeof outcome.source_sha256 === 'string') {
         body.source_sha256 = outcome.source_sha256;
+    }
+    if (
+        typeof outcome.draft_sha256 === 'string' &&
+        /^[0-9a-f]{64}$/.test(outcome.draft_sha256)
+    ) {
+        body.draft_sha256 = outcome.draft_sha256;
     }
     if (typeof outcome.detail === 'string' && outcome.detail) {
         body.detail = outcome.detail.slice(0, 200);
@@ -1379,15 +1394,35 @@ async function handoffAccountCheck(expected) {
 // Serialized into the submit page's MAIN world by
 // chrome.scripting.executeScript — must stay self-contained: no
 // closure references, no chrome.* APIs, no atc globals. Returns a
-// plain `{result, detail?, source_sha256?}` object and never throws
-// page data back. It writes task/language/source and reads the
-// source back (SHA-256) before reporting `filled`; it never touches
-// the submit control, never clicks anything, and refuses to
-// overwrite a non-empty different draft.
+// plain `{result, detail?, source_sha256?, draft_sha256?}` object
+// and never throws page data back. It runs in two phases: a
+// read-only validation + draft decision, then — only when the draft
+// is empty, identical, or explicitly approved for replacement — the
+// task/language/source writes followed by a post-write re-verify. A
+// `draft_exists`/`draft_changed` abort therefore leaves the form
+// completely untouched (#935). It never touches the submit control,
+// never clicks anything.
+//
+// Source identity is LF-normalized everywhere: the payload source,
+// the current draft, and the read-back value are all compared and
+// hashed after `\r\n?` → `\n`, so a Windows CRLF file and an LF
+// editor draft are the same bytes. The normalized text is what gets
+// written, keeping read-back and `source_sha256` consistent.
 async function atcSubmitHandoffFill(payload) {
     const out = (result, extra) => Object.assign({ result }, extra || {});
     const norm = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
+    const normalizeSource = (s) => String(s ?? '').replace(/\r\n?/g, '\n');
+    const sha256Hex = async (text) => {
+        const digest = await crypto.subtle.digest(
+            'SHA-256',
+            new TextEncoder().encode(text)
+        );
+        return Array.from(new Uint8Array(digest))
+            .map((b) => b.toString(16).padStart(2, '0'))
+            .join('');
+    };
     try {
+        // --- Phase 1: validate only, write nothing ------------------
         const expectedPath = '/contests/' + payload.contest + '/submit';
         const path = window.location ? window.location.pathname || '' : '';
         if (path !== expectedPath && path !== expectedPath + '/') {
@@ -1421,10 +1456,6 @@ async function atcSubmitHandoffFill(payload) {
             if (matches.length !== 1) {
                 return out('mismatch', { detail: 'task option missing' });
             }
-            if (taskSelect.value !== payload.task) {
-                taskSelect.value = payload.task;
-                taskSelect.dispatchEvent(new Event('change', { bubbles: true }));
-            }
         } else if (taskInput) {
             if (norm(taskInput.value) !== payload.task) {
                 return out('mismatch', { detail: 'fixed task does not match' });
@@ -1443,10 +1474,6 @@ async function atcSubmitHandoffFill(payload) {
         }
         if (!norm(langMatches[0].text).includes(norm(payload.language_name))) {
             return out('mismatch', { detail: 'language option label mismatch' });
-        }
-        if (langSelect.value !== payload.language_id) {
-            langSelect.value = payload.language_id;
-            langSelect.dispatchEvent(new Event('change', { bubbles: true }));
         }
         // Source: prefer the live Ace editor when the page runs one;
         // the plain-text textareas are written too so whichever mode
@@ -1485,39 +1512,73 @@ async function atcSubmitHandoffFill(payload) {
             const ta = textareas.find((t) => typeof t.value === 'string');
             return ta ? ta.value : '';
         };
-        const current = readCurrent();
-        if (current !== payload.source && norm(current) !== '') {
-            return out('draft_exists', {
-                detail: 'form already contains different source',
-            });
+        // Draft decision. `empty` is strictly '' after normalization —
+        // a whitespace-only draft counts as `different` (safer).
+        const normalizedPayload = normalizeSource(payload.source);
+        const normalizedCurrent = normalizeSource(readCurrent());
+        const draftState =
+            normalizedCurrent === ''
+                ? 'empty'
+                : normalizedCurrent === normalizedPayload
+                  ? 'same'
+                  : 'different';
+        const draftSha = await sha256Hex(normalizedCurrent);
+        if (draftState === 'different') {
+            if (!payload.allow_replace) {
+                return out('draft_exists', {
+                    draft_sha256: draftSha,
+                    detail: 'form already contains different source; nothing was changed',
+                });
+            }
+            // Replacement is bound to the observed draft: if it
+            // changed since the user approved, fail closed.
+            if (payload.expected_draft_sha256 !== draftSha) {
+                return out('draft_changed', {
+                    draft_sha256: draftSha,
+                    detail: 'draft changed since approval; nothing was overwritten',
+                });
+            }
         }
-        if (current !== payload.source) {
+        // --- Phase 2: write ------------------------------------------
+        // `empty`/`same` need no approval; `different` reached here
+        // only with a matching expected_draft_sha256.
+        if (taskSelect && taskSelect.value !== payload.task) {
+            taskSelect.value = payload.task;
+            taskSelect.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        if (langSelect.value !== payload.language_id) {
+            langSelect.value = payload.language_id;
+            langSelect.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        // Write the normalized source whenever the raw current text
+        // differs, so the form holds canonical LF bytes and the
+        // read-back hash matches `source_sha256` exactly.
+        if (readCurrent() !== normalizedPayload) {
             if (aceEditor) {
                 try {
-                    aceEditor.setValue(payload.source, -1);
+                    aceEditor.setValue(normalizedPayload, -1);
                 } catch {
                     return out('error', { detail: 'editor write failed' });
                 }
             }
             for (const ta of textareas) {
-                ta.value = payload.source;
+                ta.value = normalizedPayload;
                 ta.dispatchEvent(new Event('input', { bubbles: true }));
                 ta.dispatchEvent(new Event('change', { bubbles: true }));
             }
         }
-        // Read-back verification: the acked `filled` must describe
-        // bytes that are actually in the form, hashed the same way
-        // the CLI hashed the local source.
-        const written = readCurrent();
-        const digest = await crypto.subtle.digest(
-            'SHA-256',
-            new TextEncoder().encode(written)
-        );
-        const sha = Array.from(new Uint8Array(digest))
-            .map((b) => b.toString(16).padStart(2, '0'))
-            .join('');
-        if (sha !== payload.source_sha256) {
-            return out('error', { detail: 'source read-back mismatch' });
+        // --- Phase 3: verify -----------------------------------------
+        // Let queued page handlers (Ace sync, change listeners) run
+        // before reading the form back.
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        const taskOk = taskSelect
+            ? taskSelect.value === payload.task
+            : norm(taskInput.value) === payload.task;
+        const langOk = langSelect.value === payload.language_id;
+        const written = normalizeSource(readCurrent());
+        const sha = await sha256Hex(written);
+        if (!taskOk || !langOk || sha !== payload.source_sha256) {
+            return out('error', { detail: 'post-write verification failed' });
         }
         return out('filled', { source_sha256: sha });
     } catch (error) {

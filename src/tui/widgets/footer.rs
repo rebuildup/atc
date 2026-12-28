@@ -70,6 +70,9 @@ fn hints(state: &AppState) -> &'static [(&'static str, &'static str, FooterActio
             ("Enter", "submit", A::None),
             ("Esc", "cancel", A::CloseOverlay),
         ],
+        Overlay::SubmitDraftChoice { draft_sha256, .. } => {
+            draft_choice_hints(draft_sha256.is_some())
+        }
         Overlay::SubmitPreparing { .. } | Overlay::SubmitFeedback { .. } | Overlay::Doctor => {
             &[("Esc", "close", A::CloseOverlay)]
         }
@@ -85,33 +88,56 @@ fn hints(state: &AppState) -> &'static [(&'static str, &'static str, FooterActio
             }
         }
         Overlay::Help => &[("Esc/q", "close", A::CloseOverlay)],
-        Overlay::None => {
-            if state.problems.is_empty() {
-                &[
-                    ("^P", "palette", A::Palette),
-                    (",", "settings", A::Settings),
-                    ("?", "help", A::Help),
-                    ("J", "join", A::Join),
-                    ("c", "contests", A::Contests),
-                    ("l", "login", A::Login),
-                    ("d", "doctor", A::Doctor),
-                    ("q", "quit", A::Quit),
-                ]
-            } else {
-                &[
-                    ("^P", "palette", A::Palette),
-                    ("t", "test", A::Test),
-                    ("s", "submit", A::Submit),
-                    ("r", "get", A::Get),
-                    ("o", "open", A::Open),
-                    ("J", "join", A::Join),
-                    ("c", "contests", A::Contests),
-                    (",", "settings", A::Settings),
-                    ("a", "follow", A::ToggleFollow),
-                    ("q", "quit", A::Quit),
-                ]
-            }
-        }
+        Overlay::None => idle_hints(state),
+    }
+}
+
+/// Idle (no overlay) footer hints: compact set when the problem list
+/// is empty, full action set otherwise.
+fn idle_hints(state: &AppState) -> &'static [(&'static str, &'static str, FooterAction)] {
+    use FooterAction as A;
+    if state.problems.is_empty() {
+        &[
+            ("^P", "palette", A::Palette),
+            (",", "settings", A::Settings),
+            ("?", "help", A::Help),
+            ("J", "join", A::Join),
+            ("c", "contests", A::Contests),
+            ("l", "login", A::Login),
+            ("d", "doctor", A::Doctor),
+            ("q", "quit", A::Quit),
+        ]
+    } else {
+        &[
+            ("^P", "palette", A::Palette),
+            ("t", "test", A::Test),
+            ("s", "submit", A::Submit),
+            ("r", "get", A::Get),
+            ("o", "open", A::Open),
+            ("J", "join", A::Join),
+            ("c", "contests", A::Contests),
+            (",", "settings", A::Settings),
+            ("a", "follow", A::ToggleFollow),
+            ("q", "quit", A::Quit),
+        ]
+    }
+}
+
+/// Draft-conflict modal hints (#935): `r` only appears when the
+/// observed draft hash can bind a replace approval.
+fn draft_choice_hints(bound: bool) -> &'static [(&'static str, &'static str, FooterAction)] {
+    use FooterAction as A;
+    if bound {
+        &[
+            ("k", "keep draft", A::None),
+            ("r", "replace", A::None),
+            ("Esc", "close", A::CloseOverlay),
+        ]
+    } else {
+        &[
+            ("k", "keep draft", A::None),
+            ("Esc", "close", A::CloseOverlay),
+        ]
     }
 }
 

@@ -180,6 +180,8 @@ async function runFillFunc(funcSource, payload, page) {
                 this.bubbles = init && init.bubbles;
             }
         },
+        // The fill awaits one macrotask before read-back verification.
+        setTimeout,
         console,
     });
     const factory = vm.runInContext(`(${funcSource})`, context);
@@ -387,13 +389,84 @@ test('handoff fills through the Ace editor channel', async () => {
     assert.equal(page.textarea.value, SOURCE);
 });
 
-test('existing different draft is never overwritten', async () => {
-    const page = makePage({ source: 'fn main() { /* user draft */ }' });
+const DRAFT = 'fn main() { /* user draft */ }';
+const DRAFT_SHA = await sha256Hex(DRAFT);
+
+test('existing different draft aborts with nothing changed', async () => {
+    const page = makePage({ source: DRAFT });
     const h = makeHarness({ page });
     await h.send(pairingMessage(), SUBMIT_SENDER);
     assert.equal(h.calls.ack[0].result, 'draft_exists');
-    assert.equal(page.textarea.value, 'fn main() { /* user draft */ }');
-    assert.equal(page.taskSelect.value, 'abc350_a'); // task still set
+    assert.equal(h.calls.ack[0].draft_sha256, DRAFT_SHA);
+    // Nothing on the form may change before the user chooses:
+    // task, language, and source all stay exactly as found.
+    assert.equal(page.textarea.value, DRAFT);
+    assert.equal(page.taskSelect.value, '');
+    assert.equal(page.langSelect.value, '');
+    assert.deepEqual(page.taskSelect.listeners, []);
+    assert.deepEqual(page.langSelect.listeners, []);
+});
+
+test('CRLF draft equal to LF payload fills without confirmation', async () => {
+    const page = makePage({ source: SOURCE.replace(/\n/g, '\r\n') });
+    const h = makeHarness({ page });
+    await h.send(pairingMessage(), SUBMIT_SENDER);
+    assert.equal(h.calls.ack[0].result, 'filled');
+    // The normalized LF text is what lands in the form.
+    assert.equal(page.textarea.value, SOURCE);
+    assert.equal(page.taskSelect.value, 'abc350_a');
+    assert.equal(page.langSelect.value, '6900');
+});
+
+test('approved replace overwrites the observed draft', async () => {
+    const page = makePage({ source: DRAFT });
+    const h = makeHarness({
+        page,
+        claimPayload: {
+            ...PAYLOAD,
+            allow_replace: true,
+            expected_draft_sha256: DRAFT_SHA,
+        },
+    });
+    await h.send(pairingMessage(), SUBMIT_SENDER);
+    assert.equal(h.calls.ack[0].result, 'filled');
+    assert.equal(h.calls.ack[0].source_sha256, SOURCE_SHA);
+    assert.equal(page.textarea.value, SOURCE);
+    assert.equal(page.taskSelect.value, 'abc350_a');
+    assert.equal(page.langSelect.value, '6900');
+});
+
+test('replace approval bound to a stale draft fails closed', async () => {
+    const page = makePage({ source: DRAFT });
+    const h = makeHarness({
+        page,
+        claimPayload: {
+            ...PAYLOAD,
+            allow_replace: true,
+            expected_draft_sha256: 'f'.repeat(64),
+        },
+    });
+    await h.send(pairingMessage(), SUBMIT_SENDER);
+    assert.equal(h.calls.ack[0].result, 'draft_changed');
+    assert.equal(h.calls.ack[0].draft_sha256, DRAFT_SHA);
+    assert.equal(page.textarea.value, DRAFT);
+    assert.equal(page.taskSelect.value, '');
+    assert.equal(page.langSelect.value, '');
+});
+
+test('replace approval with an emptied draft fills normally', async () => {
+    const page = makePage({ source: '' });
+    const h = makeHarness({
+        page,
+        claimPayload: {
+            ...PAYLOAD,
+            allow_replace: true,
+            expected_draft_sha256: DRAFT_SHA,
+        },
+    });
+    await h.send(pairingMessage(), SUBMIT_SENDER);
+    assert.equal(h.calls.ack[0].result, 'filled');
+    assert.equal(page.textarea.value, SOURCE);
 });
 
 test('wrong signed-in account aborts before injection', async () => {

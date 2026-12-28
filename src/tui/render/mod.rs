@@ -73,6 +73,16 @@ pub(crate) fn render(frame: &mut Frame, state: &AppState) -> Rects {
                 browser_url.is_some(),
             );
         }
+        Overlay::SubmitDraftChoice { plan, draft_sha256 } => {
+            modals::render_submit_draft_choice(
+                frame,
+                area,
+                state,
+                &theme,
+                plan,
+                draft_sha256.as_deref(),
+            );
+        }
         Overlay::Doctor => modals::render_doctor(frame, area, state, &theme),
         Overlay::RustUpdate { result, scroll, .. } => {
             modals::render_rust_update(frame, area, state, &theme, result.as_ref(), *scroll);

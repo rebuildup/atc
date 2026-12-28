@@ -3,23 +3,26 @@
 mod handoff;
 mod judge;
 mod preflight;
+mod report;
 
 pub(crate) use handoff::PreparedHandoff;
 #[cfg(test)]
 pub(crate) use preflight::plan_for_fixture;
 pub(crate) use preflight::{SubmitPlan, TOOLCHAIN_STATUS, prepare_confirmation};
 
+use report::{
+    DraftChoice, draft_conflict_choice, report_draft_conflict, report_prepared, report_submitted,
+};
+
+use std::io::{self, IsTerminal};
 use std::time::{Duration, Instant};
 
-use serde_json::json;
-
 use crate::atcoder;
-use crate::commands::emit;
 use crate::error::{AppError, Result};
 use crate::http::Client;
 use crate::parse::submit::{LanguageOption, PostOutcome, SubmitForm, classify_post_response};
 use crate::state::WorkspaceRoot;
-use crate::ui::{Ui, fmt_elapsed};
+use crate::ui::Ui;
 use crate::workspace::ProblemRef;
 use crate::workspace::scope::{require_root, scope_here, select_problem};
 
@@ -27,7 +30,10 @@ use crate::workspace::scope::{require_root, scope_here, select_problem};
 /// yields [`SubmitOutcome::Submitted`]; a form that requires browser
 /// authentication yields [`SubmitOutcome::PreparedHandoff`] — the
 /// official form was filled and verified in the browser, but nothing
-/// was submitted (#874).
+/// was submitted (#874). When the form already holds a *different*
+/// draft the outcome is [`SubmitOutcome::DraftConflict`]: nothing on
+/// the form was changed and the user must explicitly choose keep or
+/// replace (#935).
 #[derive(Debug)]
 pub(crate) enum SubmitOutcome {
     /// Submission `POST`ed and the judge verdict observed.
@@ -35,6 +41,36 @@ pub(crate) enum SubmitOutcome {
     /// Browser handoff prepared the official form; the user must
     /// complete authentication and click Submit themselves.
     PreparedHandoff(PreparedHandoff),
+    /// The official form holds a different draft; nothing was sent
+    /// or changed. Carries what the keep/replace choice needs.
+    DraftConflict(DraftConflict),
+}
+
+/// Optional authorizations carried into one submit attempt: the
+/// TUI-pinned confirmation plan and/or a draft-replace approval for
+/// the browser handoff (#935).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct SubmitApproval<'a> {
+    /// TUI-confirmed plan re-verified before sending.
+    pub confirmed: Option<&'a SubmitPlan>,
+    /// SHA-256 of the official-form draft the user approved
+    /// replacing; `None` keeps the no-overwrite contract.
+    pub draft: Option<&'a str>,
+}
+
+/// A draft conflict on the official submit form (#935): the
+/// extension observed source different from the saved file and
+/// changed nothing.
+#[derive(Debug)]
+pub(crate) struct DraftConflict {
+    /// The submitted problem.
+    pub problem: ProblemRef,
+    /// Official language display name used.
+    pub language: String,
+    /// SHA-256 of the LF-normalized observed draft — binds a replace
+    /// approval to exactly this draft. `None` when the extension did
+    /// not report one, in which case replacement cannot be approved.
+    pub draft_sha256: Option<String>,
 }
 
 /// Judge polling cap.
@@ -71,89 +107,57 @@ pub fn run(problem: Option<&str>, language: Option<&str>, json: bool) -> Result<
     let scope = scope_here(&root)?;
     let started = Instant::now();
     let spinner = ui.spinner("fetching submit form");
-    let outcome = submit_solution(
-        &root,
-        &scope,
-        problem,
-        language,
-        None,
-        &|phase| spinner.set_phase(phase),
-        &|note| {
-            if !json {
-                spinner.println(&ui.dim(note));
+    // Draft conflicts (#935) get one explicit keep/replace choice on
+    // a TTY; every other path (pipe, `--json`, EOF, missing draft
+    // hash) keeps the draft — the unsafe overwrite is never taken
+    // silently.
+    let interactive = !json && io::stdin().is_terminal() && io::stdout().is_terminal();
+    let mut approval: Option<String> = None;
+    let outcome = loop {
+        let result = submit_solution(
+            &root,
+            &scope,
+            problem,
+            language,
+            SubmitApproval {
+                confirmed: None,
+                draft: approval.as_deref(),
+            },
+            &|phase| spinner.set_phase(phase),
+            &|note| {
+                if !json {
+                    spinner.println(&ui.dim(note));
+                }
+            },
+        )?;
+        match result {
+            SubmitOutcome::DraftConflict(conflict) if approval.is_none() => {
+                match draft_conflict_choice(ui, &conflict, interactive) {
+                    DraftChoice::Replace(sha) => approval = Some(sha),
+                    DraftChoice::Keep => {
+                        spinner.finish();
+                        report_draft_conflict(ui, json, &conflict, interactive);
+                        return Ok(());
+                    }
+                }
             }
-        },
-    )?;
+            other => break other,
+        }
+    };
     spinner.finish();
 
     match outcome {
         SubmitOutcome::Submitted(report) => {
-            let value = json!({
-                "contest": report.problem.contest(),
-                "task": report.problem.task(),
-                "label": report.problem.label,
-                "submission_id": report.submission_id,
-                "language": report.language,
-                "route": report.route,
-                "verdict": report.verdict,
-                "execution_time_ms": report.exec_ms,
-                "elapsed_ms": u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-                "url": report.url,
-            });
-            emit(json, &value, || {
-                println!(
-                    "{} {} as {}",
-                    ui.ok("submitted"),
-                    ui.cyan(&report.problem.display()),
-                    report.language
-                );
-                println!("{}", ui.dim(&format!("route: {}", report.route)));
-                let mut line = format!("verdict: {}", ui.verdict(&report.verdict));
-                if let Some(ms) = report.exec_ms {
-                    line.push_str(&format!(" ({}ms)", ui.dim(&ms.to_string())));
-                }
-                line.push_str(&format!(" {}", ui.dim(&fmt_elapsed(report.elapsed))));
-                println!("{line}");
-                println!("{}", ui.link(&report.url, &report.url));
-            });
+            report_submitted(ui, json, &report, started.elapsed());
         }
         SubmitOutcome::PreparedHandoff(prepared) => {
-            let value = json!({
-                "status": "prepared",
-                "contest": prepared.problem.contest(),
-                "task": prepared.problem.task(),
-                "label": prepared.problem.label,
-                "language": prepared.language,
-                "sent": false,
-                "elapsed_ms": u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-                "url": prepared.url,
-                "handoff_url": prepared.handoff_url,
-            });
-            emit(json, &value, || {
-                println!(
-                    "{} {} as {} — prepared in the browser, NOT sent {}",
-                    ui.ok("handoff"),
-                    ui.cyan(&prepared.problem.display()),
-                    prepared.language,
-                    ui.dim(&fmt_elapsed(prepared.elapsed))
-                );
-                println!(
-                    "{}",
-                    ui.dim(
-                        "the official form was filled and verified; complete the browser \
-                         authentication, verify the selection and source, then click \
-                         Submit yourself"
-                    )
-                );
-                println!("{}", ui.link(&prepared.url, &prepared.url));
-                println!(
-                    "{}",
-                    ui.dim(&format!(
-                        "pairing URL (temporary loopback capability, expires in ~10 min): {}",
-                        prepared.handoff_url
-                    ))
-                );
-            });
+            report_prepared(ui, json, &prepared, started.elapsed());
+        }
+        SubmitOutcome::DraftConflict(conflict) => {
+            // Reached when the replace retry conflicted again, or
+            // when the choice could not be prompted — the draft was
+            // kept either way.
+            report_draft_conflict(ui, json, &conflict, interactive);
         }
     }
     Ok(())
@@ -163,6 +167,10 @@ pub fn run(problem: Option<&str>, language: Option<&str>, json: bool) -> Result<
 ///
 /// `phase` receives progress updates; `note` receives human-readable notices.
 ///
+/// `approval.confirmed` re-verifies a TUI-pinned plan;
+/// `approval.draft` is the draft SHA-256 the user approved
+/// replacing on the official form (#935).
+///
 /// # Errors
 ///
 /// Usage, auth, network, judge, Turnstile, or store failures.
@@ -171,7 +179,7 @@ pub(crate) fn submit_solution(
     scope: &crate::workspace::Scope,
     problem: Option<&str>,
     language: Option<&str>,
-    confirmed: Option<&SubmitPlan>,
+    approval: SubmitApproval<'_>,
     phase: &(dyn Fn(&str) + Sync),
     note: &(dyn Fn(&str) + Sync),
 ) -> Result<SubmitOutcome> {
@@ -187,7 +195,7 @@ pub(crate) fn submit_solution(
         scope,
         problem,
         language,
-        confirmed,
+        approval,
         &|text| {
             writer.phase(text);
             phase(text);
@@ -206,10 +214,10 @@ pub(crate) fn submit_solution(
                 note(&format!("warning: could not record submit result: {err}"));
             }
         }
-        // A prepared handoff is not a submission: there is no
-        // verdict to record — the activity log already carries the
-        // phase/notice trail from the worker.
-        Ok(SubmitOutcome::PreparedHandoff(_)) | Err(_) => {}
+        // A prepared handoff or draft conflict is not a submission:
+        // there is no verdict to record — the activity log already
+        // carries the phase/notice trail from the worker.
+        Ok(SubmitOutcome::PreparedHandoff(_) | SubmitOutcome::DraftConflict(_)) | Err(_) => {}
     }
     if let Err(err) = &result {
         writer.set_error(&err.to_string());
@@ -224,10 +232,12 @@ fn submit_solution_inner(
     scope: &crate::workspace::Scope,
     problem: Option<&str>,
     language: Option<&str>,
-    confirmed: Option<&SubmitPlan>,
+    approval: SubmitApproval<'_>,
     phase: &(dyn Fn(&str) + Sync),
     note: &(dyn Fn(&str) + Sync),
 ) -> Result<SubmitOutcome> {
+    let confirmed = approval.confirmed;
+    let draft_approval = approval.draft;
     let started = Instant::now();
     let problem = select_problem(scope, problem).map_err(not_sent)?;
     let config = crate::config::load_config(root);
@@ -259,8 +269,18 @@ fn submit_solution_inner(
         // extension, which fills the official form for the user to
         // authenticate and submit themselves.
         phase("official form requires browser authentication");
-        let prepared = handoff::run(root, &plan, &client, phase, note)?;
-        return Ok(SubmitOutcome::PreparedHandoff(prepared));
+        match handoff::run(root, &plan, &client, draft_approval, phase, note)? {
+            handoff::HandoffResult::Prepared(prepared) => {
+                return Ok(SubmitOutcome::PreparedHandoff(*prepared));
+            }
+            handoff::HandoffResult::DraftConflict { draft_sha256 } => {
+                return Ok(SubmitOutcome::DraftConflict(DraftConflict {
+                    problem: plan.problem.clone(),
+                    language: plan.language.name.clone(),
+                    draft_sha256,
+                }));
+            }
+        }
     }
     require_direct_form(problem, &form, Some(&plan.language))?;
     let route = "atc CLI direct POST".to_owned();

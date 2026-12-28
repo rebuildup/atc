@@ -38,6 +38,14 @@ pub enum Overlay {
         /// Official page that the user may open.
         browser_url: Option<String>,
     },
+    /// The official form holds a different draft: keep it or replace
+    /// it with the saved source (#935). Nothing was changed yet.
+    SubmitDraftChoice {
+        /// Pinned plan the replace choice re-submits.
+        plan: std::sync::Arc<crate::commands::submit::SubmitPlan>,
+        /// SHA-256 binding the approved draft; `None` = keep only.
+        draft_sha256: Option<String>,
+    },
     /// Doctor diagnostics modal (`d` / palette).
     Doctor,
     /// Preview and confirm changes to one contest's generated Rust files.

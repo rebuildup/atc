@@ -146,6 +146,9 @@ fn drain_messages(state: &mut AppState, rx: &mpsc::Receiver<UiMsg>) {
                     browser_url,
                 };
             }
+            UiMsg::SubmitDraftChoice { plan, draft_sha256 } => {
+                state.overlay = state::Overlay::SubmitDraftChoice { plan, draft_sha256 };
+            }
             UiMsg::SubmitPrepared { request, outcome } => {
                 if matches!(state.overlay, state::Overlay::SubmitPreparing { request: pending, .. } if request == pending)
                 {
