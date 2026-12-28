@@ -1,13 +1,13 @@
 # 症状から探すトラブル解決
 
-まず `atc --version` が `atc 3.4.0` であることを確かめます。以下の「確認」は、問題の起きた作業ディレクトリと同じシェルで行ってください。
+まず `atc --version` が `atc 3.4.1` であることを確かめます。以下の「確認」は、問題の起きた作業ディレクトリと同じシェルで行ってください。
 
 | 症状 | 確認 | 復旧 | 成功の目印 |
 | --- | --- | --- | --- |
-| `atc` が見つからない・別製品が起動する | macOS / Linux は `type -a atc`、PowerShell は `Get-Command atc -All`。 | [インストール手順](install.md) に沿って実在する配置先を PATH に入れ、古い版や同名製品より前に置く。mise を使うなら `mise exec -- atc --version` と通常の実行を比べる。 | パスが意図どおりで `atc 3.4.0`。 |
+| `atc` が見つからない・別製品が起動する | macOS / Linux は `type -a atc`、PowerShell は `Get-Command atc -All`。 | [インストール手順](install.md) に沿って実在する配置先を PATH に入れ、古い版や同名製品より前に置く。mise を使うなら `mise exec -- atc --version` と通常の実行を比べる。 | パスが意図どおりで `atc 3.4.1`。 |
 | mise 経由だけ Cargo が見つからない | `cargo --version` と `mise exec -- cargo --version` を比較。`atc doctor` の `cargo present but --version failed` も確認。 | mise の Cargo shim が先なら、作業場の mise に使う Rust を設定するか、rustup の Cargo が先に見つかるシェルで atc バイナリを直接使う。 | 同じシェルで `cargo --version` と `rustc --version` が動き、診断の Cargo 項目が通る。 |
 | Rust の指定版がない・違う | `atc doctor` の `rust-environment` で要求版と実測値、`RUSTUP_TOOLCHAIN` による固定を確認。 | rustup で要求版を導入するか、シェルの明示上書きを外す。[OS ごとのコマンド](rust-environment.md) | 要求版と実測版が一致し、`FAIL` が消える。 |
-| `Rust files differ from the generated environment` | `atc --json doctor --inspect-rust --rust-contest abc081` の `status` を見る。`modified` は手編集がなくても通常のビルド後に出ることがある。 | `Cargo.toml`、`Cargo.lock`、`rust-toolchain.toml`、`.cargo/config.toml` を確認し、そのままコンテスト内で `atc doctor` と `atc test` を実行。上書きや強制更新はせず、計画 ID がなければ適用しない。[表示と対処](rust-environment.md) | 診断とテストが通れば、`modified` のままでもその環境で作業できる。 |
+| `Rust files differ from the generated environment` | `atc --json doctor --inspect-rust --rust-contest abc081` の `status` を見る。`modified` は管理ファイルが記録と実際に異なる状態です。v3.4.0 が作成した記録もそのまま認識します。 | `Cargo.toml`、`Cargo.lock`、`rust-toolchain.toml`、`.cargo/config.toml` を確認し、そのままコンテスト内で `atc doctor` と `atc test` を実行。上書きや強制更新はせず、計画 ID がなければ適用しない。[表示と対処](rust-environment.md) | 診断とテストが通れば、`modified` のままでもその環境で作業できる。 |
 | Windows で `link.exe` がない・MSVC でリンクできない | `rustc -vV` の `host` と、ビルド出力の最初のリンカーエラーを確認。 | Visual Studio Build Tools の「C++ によるデスクトップ開発」と Windows SDK を入れる。必要なら x64 Native Tools の環境で PowerShell を開き直す。 | 同じフォルダーで `atc test abc081/abc081_b --prepare` がビルドを完了する。 |
 | `building` や初回の準備から進まないように見える | 初回の Cargo 取得・コンパイル中か、最後に出たエラーは何か。 | 初回は完了まで待つ。競技前に作業場直下で `atc test --prepare --dependencies-only`。標準ライブラリだけの練習なら [依存を絞る](rust-environment.md)。取得失敗時はネットワークを直して再試行。 | 準備が完了してシェルに戻り、テストでケース結果が出る。 |
 | 対象が曖昧・問題が見つからない | `pwd` または `Get-Location` で作業場所を確認。別コンテストにも `b` がないか。 | 作業場直下に戻り、`atc test abc081/abc081_b --list` で対象を指定する。未取得なら先に `atc join abc081_b`。 | B のケースだけが並ぶ。 |

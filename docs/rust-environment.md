@@ -1,6 +1,6 @@
 # 競技用 Rust を準備・診断する
 
-atc 本体をソースからビルドするための最低バージョンは Rust 1.88 です。解答をコンパイルする競技用 Rust は別に選びます。3.4.0 の同梱環境は Rust/Cargo 1.89.0、edition 2024 です。
+atc 本体をソースからビルドするための最低バージョンは Rust 1.88 です。解答をコンパイルする競技用 Rust は別に選びます。3.4.1 の同梱環境は Rust/Cargo 1.89.0、edition 2024 です。
 
 ## join の前に、公式追従か固定かを選ぶ
 
@@ -72,7 +72,7 @@ atc --json doctor --inspect-rust --rust-contest abc081
 | --- | --- | --- |
 | `current` | `Rust environment is up to date` | 更新は不要です。 |
 | `unmanaged` | `no atc management record` | atc の生成記録がありません。既存の Cargo 設定を残して使います。 |
-| `modified` | `Rust files differ from the generated environment` | 管理ファイルが生成時の記録と一致しません。手で編集していなくても、通常のビルド後に出ることがあります。 |
+| `modified` | `Rust files differ from the generated environment` | 管理ファイルが生成時の記録と一致しません。v3.4.0 が作成した記録もそのまま認識します。 |
 
 `modified` なら `Cargo.toml`、`Cargo.lock`、`rust-toolchain.toml`、`.cargo/config.toml` を確認してください。上書きや強制更新はせず、一式を残したままコンテスト内で通常の `atc doctor` と `atc test` を実行します。どちらも通れば、その環境で解答を続けられます。
 

@@ -196,8 +196,21 @@ function makeHarness({
 } = {}) {
     const calls = { fetch: [], executeScript: [], ack: [] };
     let listener = null;
+    // In-flight mocked async hops. runHandoff is fire-and-forget, so
+    // send() waits for this counter to reach zero instead of trusting
+    // a fixed flush count.
+    let pending = 0;
+    const track = async (fn) => {
+        pending += 1;
+        try {
+            return await fn();
+        } finally {
+            pending -= 1;
+        }
+    };
 
-    const fetchImpl = async (url, init) => {
+    const fetchImpl = (url, init) =>
+        track(async () => {
         const u = String(url);
         calls.fetch.push({ url: u, init });
         if (u.endsWith('/submit/handoff/claim')) {
@@ -229,7 +242,7 @@ function makeHarness({
             };
         }
         return { ok: false, status: 404 };
-    };
+        });
 
     const sandbox = {
         console,
@@ -286,7 +299,8 @@ function makeHarness({
                 onInstalled: { addListener() {} },
             },
             scripting: {
-                executeScript: async (opts) => {
+                executeScript: (opts) =>
+                    track(async () => {
                     calls.executeScript.push(opts);
                     if (!opts.func || !page) return [{ result: null }];
                     const result = await runFillFunc(
@@ -295,7 +309,7 @@ function makeHarness({
                         page
                     );
                     return [{ result }];
-                },
+                    }),
             },
             alarms: {
                 create() {},
@@ -311,11 +325,27 @@ function makeHarness({
         await new Promise((resolve) => {
             listener(message, sender, resolve);
         });
-        // runHandoff is fire-and-forget: flush microtasks + the
-        // injected func's promise chain.
-        for (let i = 0; i < 30; i++) {
-            await new Promise((r) => setImmediate(r));
+        // runHandoff is fire-and-forget: wait until every mocked async
+        // hop (claim/settings fetches, MAIN-world fill including its
+        // threadpool SHA-256 read-back, ack fetch) has settled, then
+        // confirm quiescence. Reaching the deadline is an explicit
+        // failure, not a silent pass.
+        const deadline = Date.now() + 5000;
+        let quiet = 0;
+        while (Date.now() < deadline) {
+            for (let i = 0; i < 10; i++) {
+                await new Promise((r) => setImmediate(r));
+            }
+            if (pending === 0) {
+                quiet += 1;
+                if (quiet >= 3) return;
+            } else {
+                quiet = 0;
+            }
         }
+        throw new Error(
+            'handoff test timed out waiting for async work to settle'
+        );
     }
     return { calls, send };
 }
