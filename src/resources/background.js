@@ -1528,11 +1528,6 @@ async function atcSubmitHandoffFill(payload) {
             const cleanup = () => {
                 clearTimeout(timer);
                 try {
-                    doc.removeEventListener('keydown', onKey, true);
-                } catch {
-                    // minimal DOMs may lack removeEventListener
-                }
-                try {
                     host.remove();
                 } catch {
                     try {
@@ -1561,23 +1556,13 @@ async function atcSubmitHandoffFill(payload) {
                 resolve(value);
             };
             const timer = setTimeout(() => settle('keep'), info.timeoutMs);
-            // Synthetic (untrusted) key/click events cannot drive the
-            // confirmation: only genuine user input settles it, and
-            // the externally reachable handle may only keep or
-            // cancel — never replace.
+            // Only a trusted click *on the dialog's own buttons* can
+            // settle the confirmation. Page-wide keyboard input is
+            // never an approval: typing 'r' into the source editor
+            // must not replace the draft (#935 re-audit R3). The
+            // externally reachable handle may only keep or cancel —
+            // never replace.
             const trusted = (ev) => !!ev && ev.isTrusted === true;
-            const onKey = (ev) => {
-                if (!trusted(ev)) return;
-                const key = ev && ev.key;
-                if (key === 'k' || key === 'K') settle('keep');
-                else if (key === 'r' || key === 'R') settle('replace');
-                else if (key === 'Escape') settle('cancel');
-            };
-            try {
-                doc.addEventListener('keydown', onKey, true);
-            } catch {
-                // no keyboard support on this DOM; buttons still work
-            }
             bKeep.addEventListener('click', (ev) => {
                 if (trusted(ev)) settle('keep');
             });
@@ -1738,16 +1723,45 @@ async function atcSubmitHandoffFill(payload) {
         return controls;
     }
 
+    // Writes the payload to every resolved source control and returns
+    // the per-control previous bytes. On a mid-write failure only the
+    // controls already written are put back — never the whole form.
     function writeSource(st, text) {
-        for (const c of sourceControls(st)) {
-            c.set(text);
+        const written = [];
+        try {
+            for (const c of sourceControls(st)) {
+                const prev = c.get();
+                c.set(text);
+                written.push({ c, prev });
+            }
+        } catch (error) {
+            restoreSource(written);
+            throw error;
+        }
+        return written;
+    }
+
+    // Restores only the source controls this run actually wrote, each
+    // to its own previous bytes, and only while it still holds the
+    // payload — content that changed again underneath is left alone.
+    function restoreSource(written) {
+        for (const w of written) {
+            try {
+                if (normalizeSource(w.c.get()) === payloadSource) {
+                    w.c.set(w.prev);
+                }
+            } catch {
+                // best-effort per control
+            }
         }
     }
 
-    // Best-effort restore after a post-write failure: only fields
-    // still holding exactly what this function wrote are put back —
-    // content that changed again underneath is left alone.
-    function restoreForm(st, origTask, origLang, origSource) {
+    // Restores the task/language controls this run may have changed.
+    // Source controls are handled separately by restoreSource, which
+    // is only invoked for controls the write actually touched — a
+    // pre-write guard failure must never rewrite source fields that
+    // already held the payload or a third value (#935 re-audit R1).
+    function restoreTaskLang(st, origTask, origLang) {
         try {
             if (st.taskSelect && st.taskSelect.value === payload.task) {
                 st.taskSelect.value = origTask;
@@ -1771,17 +1785,19 @@ async function atcSubmitHandoffFill(payload) {
                     new Event('change', { bubbles: true })
                 );
             }
-            for (const c of sourceControls(st)) {
-                if (normalizeSource(c.get()) === payloadSource) {
-                    c.set(origSource);
-                }
-            }
         } catch {
             // restore is best-effort; the reported error stands
         }
     }
 
     try {
+        // The claimed hash must match the normalized payload itself —
+        // read-back verification is meaningless otherwise.
+        if ((await sha256Hex(payloadSource)) !== payload.source_sha256) {
+            return out('error', {
+                detail: 'payload source_sha256 does not match the source',
+            });
+        }
         // --- Phase 1: resolve + validate, write nothing -------------
         const expectedPath = '/contests/' + payload.contest + '/submit';
         const path = window.location ? window.location.pathname || '' : '';
@@ -1853,7 +1869,6 @@ async function atcSubmitHandoffFill(payload) {
         }
         // The decision snapshot every later check compares against.
         const approvedDraftNorm = draftNorm;
-        const approvedDraftRaw = draftRaw;
         // --- Phase 2: guarded writes ---------------------------------
         // Snapshot the original control values for failure restore.
         const origTask = st.taskSelect
@@ -1883,7 +1898,9 @@ async function atcSubmitHandoffFill(payload) {
         await sleep();
         const st3 = resolveForm();
         if (!st3.ok || !optionsValid(st3)) {
-            restoreForm(st3.ok ? st3 : st, origTask, origLang, approvedDraftRaw);
+            // The source was never written on this path: restore only
+            // the task/language controls, never source fields.
+            restoreTaskLang(st3.ok ? st3 : st, origTask, origLang);
             return out('error', {
                 detail: st3.ok
                     ? 'form changed during preparation'
@@ -1904,7 +1921,9 @@ async function atcSubmitHandoffFill(payload) {
             const drift = guard.find(
                 (v) => v !== approvedDraftNorm && v !== payloadSource
             );
-            restoreForm(st3, origTask, origLang, approvedDraftRaw);
+            // Pre-write refusal: nothing on the source controls was
+            // touched, so only task/language may need restoring.
+            restoreTaskLang(st3, origTask, origLang);
             return out('draft_changed', {
                 draft_sha256: await sha256Hex(drift || ''),
                 detail:
@@ -1914,12 +1933,13 @@ async function atcSubmitHandoffFill(payload) {
         // Write unconditionally: a draft that only compares equal
         // after LF normalization (e.g. CRLF) is still rewritten so
         // every control holds the exact saved bytes.
-        writeSource(st3, payloadSource);
+        const writtenControls = writeSource(st3, payloadSource);
         // --- Phase 3: verify against the live DOM --------------------
         await sleep();
         const st4 = resolveForm();
         if (!st4.ok || !optionsValid(st4)) {
-            restoreForm(st4.ok ? st4 : st3, origTask, origLang, approvedDraftRaw);
+            restoreTaskLang(st4.ok ? st4 : st3, origTask, origLang);
+            restoreSource(writtenControls);
             return out('error', {
                 detail: st4.ok
                     ? 'form changed during verification'
@@ -1935,9 +1955,34 @@ async function atcSubmitHandoffFill(payload) {
         const allWritten = controls4.every(
             (c) => normalizeSource(c.get()) === payloadSource
         );
+        if (!taskOk || !langOk || !allWritten || written !== payloadSource) {
+            restoreTaskLang(st4, origTask, origLang);
+            restoreSource(writtenControls);
+            return out('error', {
+                detail: 'post-write verification failed; previous values restored',
+            });
+        }
         const sha = await sha256Hex(written);
-        if (!taskOk || !langOk || !allWritten || sha !== payload.source_sha256) {
-            restoreForm(st4, origTask, origLang, approvedDraftRaw);
+        // The digest await is the last async boundary: re-resolve the
+        // live form once more and require every check to still hold
+        // before reporting filled. An edit landing during the hash
+        // must fail closed with the user's content preserved
+        // (#935 re-audit R2).
+        const st5 = resolveForm();
+        const finalOk =
+            st5.ok &&
+            optionsValid(st5) &&
+            (st5.taskSelect
+                ? st5.taskSelect.value === payload.task
+                : norm(st5.taskInput.value) === payload.task) &&
+            st5.langSelect.value === payload.language_id &&
+            normalizeSource(readSource(st5)) === payloadSource &&
+            sourceControls(st5).every(
+                (c) => normalizeSource(c.get()) === payloadSource
+            );
+        if (!finalOk) {
+            restoreTaskLang(st5.ok ? st5 : st4, origTask, origLang);
+            restoreSource(writtenControls);
             return out('error', {
                 detail: 'post-write verification failed; previous values restored',
             });
