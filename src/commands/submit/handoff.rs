@@ -42,6 +42,24 @@ pub(crate) struct PreparedHandoff {
     pub elapsed: Duration,
 }
 
+/// Terminal result of [`run`]: either the form was prepared and
+/// verified, or the official form holds a *different* draft and the
+/// user has not (yet) approved replacing it (#935).
+#[derive(Debug)]
+pub(crate) enum HandoffResult {
+    /// Form fields written and read-back verified; not submitted.
+    /// Boxed: `PreparedHandoff` is large next to `DraftConflict`.
+    Prepared(Box<PreparedHandoff>),
+    /// The form already held different source; nothing was changed.
+    /// `draft_sha256` binds a later replace approval to the exact
+    /// draft observed (`None` when the extension did not report one —
+    /// an approval cannot be bound in that case).
+    DraftConflict {
+        /// SHA-256 of the LF-normalized observed draft.
+        draft_sha256: Option<String>,
+    },
+}
+
 /// Terminal outcome reported by the extension via the bridge.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum HandoffOutcome {
@@ -52,18 +70,27 @@ pub(crate) enum HandoffOutcome {
     /// Page/form/account did not match the expected target.
     Mismatch,
     /// The form already held different source; nothing overwritten.
-    DraftExists,
+    /// Carries the observed draft hash so the CLI/TUI can offer a
+    /// bound replace approval (#935).
+    DraftExists {
+        /// SHA-256 of the LF-normalized observed draft, when reported.
+        draft_sha256: Option<String>,
+    },
+    /// A replace approval was supplied but the draft no longer
+    /// matches the approved hash; nothing was overwritten.
+    DraftChanged,
     /// Extension-side failure.
     Error,
 }
 
 impl HandoffOutcome {
-    fn parse(status: &str) -> Option<Self> {
+    fn parse(status: &str, draft_sha256: Option<String>) -> Option<Self> {
         match status {
             "filled" => Some(Self::Filled),
             "cancelled" => Some(Self::Cancelled),
             "mismatch" => Some(Self::Mismatch),
-            "draft_exists" => Some(Self::DraftExists),
+            "draft_exists" => Some(Self::DraftExists { draft_sha256 }),
+            "draft_changed" => Some(Self::DraftChanged),
             "error" => Some(Self::Error),
             _ => None,
         }
@@ -80,21 +107,29 @@ const POLL_TIMEOUT: Duration = Duration::from_secs(9 * 60 + 30);
 const FRAGMENT_TTL_MS: u64 = 10 * 60 * 1000;
 
 /// Runs the handoff flow for a `requires_browser` form. Returns the
-/// prepared report on `filled`; every other terminal state is a
+/// prepared report on `filled`; a different existing draft surfaces
+/// as [`HandoffResult::DraftConflict`] so the caller can offer an
+/// explicit keep/replace choice; every other terminal state is a
 /// `not sent` error carrying the problem URL and manual copy
 /// instructions.
+///
+/// `replace_approval` is the draft SHA-256 the user approved
+/// replacing (#935): it is forwarded to the extension as
+/// `allow_replace` + `expected_draft_sha256`, binding the overwrite
+/// to the exact draft observed at decision time.
 ///
 /// # Errors
 ///
 /// Bridge/transport failures, unsupported bridge, timeout, or a
-/// non-`filled` outcome — all reported as `not sent`.
+/// non-`filled`/non-conflict outcome — all reported as `not sent`.
 pub(crate) fn run(
     root: &WorkspaceRoot,
     plan: &SubmitPlan,
     client: &Client,
+    replace_approval: Option<&str>,
     phase: &(dyn Fn(&str) + Sync),
     note: &(dyn Fn(&str) + Sync),
-) -> Result<PreparedHandoff> {
+) -> Result<HandoffResult> {
     let started = Instant::now();
     plan.verify_source()?;
     let slot = crate::bridge::ensure(root).map_err(|err| {
@@ -126,10 +161,24 @@ pub(crate) fn run(
         .ok()
         .and_then(|(_, account)| account)
         .or_else(|| load_session_handle(root));
-    let source_sha256 = sha256_hex(plan.source_text());
+    // Handoff source identity is LF-normalized: the extension
+    // normalizes the payload, the browser draft, and the read-back
+    // identically, so a Windows CRLF file and an LF editor draft are
+    // the same bytes (#935). `plan.verify_source()` above still
+    // guards the raw local file — this hash is transport integrity
+    // for the normalized text only.
+    let normalized = normalize_source(plan.source_text());
+    let source_sha256 = sha256_hex(&normalized);
     phase("registering browser handoff");
-    let trial = create_handoff(&info, plan, &source_sha256, expected_account.as_deref())
-        .map_err(|err| handoff_setup_error(&plan.problem, &plan.language, err))?;
+    let trial = create_handoff(
+        &info,
+        plan,
+        &normalized,
+        &source_sha256,
+        replace_approval,
+        expected_account.as_deref(),
+    )
+    .map_err(|err| handoff_setup_error(&plan.problem, &plan.language, err))?;
     let expires_ms = now_ms().saturating_add(FRAGMENT_TTL_MS);
     let handoff_url = browser::handoff_url(
         plan.problem.contest(),
@@ -158,8 +207,9 @@ pub(crate) fn run(
         PollError::Timeout => manual_recovery(
             &plan.problem,
             AppError::env(
-                "no browser extension claimed the handoff in time; if the tab is still open \
-                     it may complete late — check the official submissions page before retrying",
+                "no browser extension claimed the handoff in time; check the submit tab \
+                     atc opened — the extension may still complete it there, and the \
+                     official submissions page shows whether anything was sent",
             ),
             Some(&plan.language),
         ),
@@ -170,13 +220,16 @@ pub(crate) fn run(
         ),
     })?;
     match outcome {
-        HandoffOutcome::Filled => Ok(PreparedHandoff {
+        HandoffOutcome::Filled => Ok(HandoffResult::Prepared(Box::new(PreparedHandoff {
             problem: plan.problem.clone(),
             language: plan.language.name.clone(),
             url: plan.problem.url().to_owned(),
             handoff_url,
             elapsed: started.elapsed(),
-        }),
+        }))),
+        HandoffOutcome::DraftExists { draft_sha256 } => {
+            Ok(HandoffResult::DraftConflict { draft_sha256 })
+        }
         other => Err(outcome_error(&plan.problem, &plan.language, other)),
     }
 }
@@ -193,8 +246,15 @@ fn outcome_error(
         HandoffOutcome::Mismatch => {
             "the official page did not match the expected target".to_owned()
         }
-        HandoffOutcome::DraftExists => {
+        HandoffOutcome::DraftExists { .. } => {
+            // Unreachable: `run` returns DraftConflict for this
+            // outcome; kept for exhaustiveness.
             "the official form already contains different source; nothing was overwritten"
+                .to_owned()
+        }
+        HandoffOutcome::DraftChanged => {
+            "the browser draft changed after the replace approval; nothing was overwritten — \
+             check the submit tab atc opened, then run `atc submit` again to re-verify and choose"
                 .to_owned()
         }
         HandoffOutcome::Error => "the browser extension reported an error".to_owned(),
@@ -250,11 +310,15 @@ fn get(info: &BridgeInfo, path: &str) -> Result<(u16, Option<Value>)> {
     )
 }
 
-/// `POST /submit/handoff` on the (owned or remote) bridge.
+/// `POST /submit/handoff` on the (owned or remote) bridge. `source`
+/// is the LF-normalized text; `replace_approval` binds a user
+/// decision to overwrite a different existing draft (#935).
 fn create_handoff(
     info: &BridgeInfo,
     plan: &SubmitPlan,
+    source: &str,
     source_sha256: &str,
+    replace_approval: Option<&str>,
     expected_account: Option<&str>,
 ) -> std::result::Result<String, String> {
     let mut body = json!({
@@ -262,9 +326,13 @@ fn create_handoff(
         "task": plan.problem.task(),
         "language_id": plan.language.id,
         "language_name": plan.language.name,
-        "source": plan.source_text(),
+        "source": source,
         "source_sha256": source_sha256,
+        "allow_replace": replace_approval.is_some(),
     });
+    if let Some(approval) = replace_approval {
+        body["expected_draft_sha256"] = json!(approval);
+    }
     if let Some(account) = expected_account {
         body["expected_account"] = json!(account);
     }
@@ -297,7 +365,15 @@ fn poll_status(info: &BridgeInfo, trial: &str) -> std::result::Result<HandoffOut
             Ok((200, body)) => {
                 let value = body.unwrap_or(Value::Null);
                 let status = value.get("status").and_then(Value::as_str).unwrap_or("");
-                if let Some(outcome) = HandoffOutcome::parse(status) {
+                // The bridge only forwards well-formed digests; the
+                // extra check keeps a forged/malformed peer from
+                // smuggling an unbound approval upward.
+                let draft_sha256 = value
+                    .get("draft_sha256")
+                    .and_then(Value::as_str)
+                    .filter(|s| is_sha256_hex(s))
+                    .map(str::to_owned);
+                if let Some(outcome) = HandoffOutcome::parse(status, draft_sha256) {
                     return Ok(outcome);
                 }
             }
@@ -312,8 +388,26 @@ fn poll_status(info: &BridgeInfo, trial: &str) -> std::result::Result<HandoffOut
     }
 }
 
+/// Lowercase hex SHA-256 digest check (64 chars, `[0-9a-f]`).
+fn is_sha256_hex(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// LF-normalizes line endings for the handoff payload: `\r\n` and
+/// lone `\r` both become `\n`, matching the extension's
+/// `s.replace(/\r\n?/g, '\n')`. The browser write target, the draft
+/// comparison, and the read-back hash all share this identity, so a
+/// CRLF local file and an LF editor draft compare equal (#935).
+fn normalize_source(source: &str) -> String {
+    source.replace("\r\n", "\n").replace('\r', "\n")
+}
+
 /// Lowercase hex SHA-256 of the source bytes — the same digest the
-/// extension computes in the page before acking `filled`.
+/// extension computes in the page before acking `filled`. Applied to
+/// the LF-normalized source (see [`normalize_source`]).
 fn sha256_hex(source: &str) -> String {
     use std::fmt::Write as _;
 
@@ -329,4 +423,44 @@ fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HandoffOutcome, normalize_source};
+
+    #[test]
+    fn outcome_parse_covers_draft_states() {
+        let sha = "a".repeat(64);
+        assert_eq!(
+            HandoffOutcome::parse("draft_exists", Some(sha.clone())),
+            Some(HandoffOutcome::DraftExists {
+                draft_sha256: Some(sha.clone())
+            })
+        );
+        assert_eq!(
+            HandoffOutcome::parse("draft_exists", None),
+            Some(HandoffOutcome::DraftExists { draft_sha256: None })
+        );
+        assert_eq!(
+            HandoffOutcome::parse("draft_changed", None),
+            Some(HandoffOutcome::DraftChanged)
+        );
+        assert_eq!(
+            HandoffOutcome::parse("filled", None),
+            Some(HandoffOutcome::Filled)
+        );
+        assert_eq!(HandoffOutcome::parse("bogus", None), None);
+    }
+
+    #[test]
+    fn normalize_source_makes_crlf_lf_equivalent() {
+        assert_eq!(normalize_source("a\r\nb\rc\nd"), "a\nb\nc\nd");
+        assert_eq!(normalize_source("a\nb\n"), "a\nb\n");
+        // The digest identity: CRLF and LF forms hash identically.
+        assert_eq!(
+            super::sha256_hex(&normalize_source("x\r\ny\r\n")),
+            super::sha256_hex(&normalize_source("x\ny\n"))
+        );
+    }
 }
