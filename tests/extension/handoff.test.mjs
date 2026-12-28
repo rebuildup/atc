@@ -187,6 +187,15 @@ function makePage({
     // Optional page mutation run right before the dialog answer —
     // simulates a user edit landing while the prompt is open.
     beforeConfirm = null,
+    // Extra source controls beyond the primary textarea — the guard
+    // and restore logic must treat every writable field (#935 R1).
+    extraTextareas = [],
+    // Called once when the atc dialog node is appended — used to
+    // inject page input while the confirmation is open (#935 R3).
+    onDialog = null,
+    // Called inside every crypto.subtle.digest with the hashed text —
+    // used to land an edit during the final read-back hash (#935 R2).
+    onDigest = null,
 } = {}) {
     const taskSelect =
         taskMode === 'select'
@@ -215,6 +224,7 @@ function makePage({
     });
     langSelect.closest = () => form;
     const textarea = makeElement({ value: source });
+    const textareas = [textarea, ...extraTextareas];
     const aceEditor = useAce
         ? {
               container: { marker: 'ace-container' },
@@ -246,20 +256,24 @@ function makePage({
         node.parentNode = this;
         this.children.push(node);
         if (
-            confirmChoice &&
             node.getAttribute &&
             node.getAttribute('role') === 'dialog'
         ) {
-            setTimeout(
-                () => answerDialog(node, confirmChoice, beforeConfirm && (() => beforeConfirm(page))),
-                0
-            );
+            if (confirmChoice) {
+                setTimeout(
+                    () => answerDialog(node, confirmChoice, beforeConfirm && (() => beforeConfirm(page))),
+                    0
+                );
+            }
+            if (onDialog) {
+                setTimeout(() => onDialog(node), 0);
+            }
         }
         return node;
     };
     const document = {
         _langSelects: [langSelect],
-        _textareas: [textarea],
+        _textareas: textareas,
         _aceRoot: aceRoot,
         _aceContainer: aceEditor ? aceEditor.container : null,
         body,
@@ -293,16 +307,31 @@ function makePage({
     };
     page.document = document;
     page.window = window;
+    page.textareas = textareas;
+    page.onDigest = onDigest;
     return page;
 }
 
 // Runs the serialized fill func in a fresh realm with the fake page.
 async function runFillFunc(funcSource, payload, page) {
+    // When the page registers a digest hook, route crypto.subtle
+    // through it so a test can land an edit inside the hash await.
+    const cryptoImpl = page.onDigest
+        ? {
+              subtle: {
+                  digest: async (alg, data) => {
+                      await page.onDigest(new TextDecoder().decode(data));
+                      return webcrypto.subtle.digest(alg, data);
+                  },
+              },
+          }
+        : webcrypto;
     const context = vm.createContext({
         window: page.window,
         document: page.document,
-        crypto: webcrypto,
+        crypto: cryptoImpl,
         TextEncoder,
+        TextDecoder,
         Event: class Event {
             constructor(type, init) {
                 this.type = type;
@@ -628,6 +657,80 @@ test('draft drift during the in-page confirmation fails closed', async () => {
     await h.send(pairingMessage(), SUBMIT_SENDER);
     assert.equal(h.calls.ack[0].result, 'draft_changed');
     assert.equal(page.textarea.value, 'fn main() { /* edited while deciding */ }');
+    assert.equal(page.taskSelect.value, '');
+    assert.equal(page.langSelect.value, '');
+});
+
+test('a pre-write guard refusal never rewrites untouched source fields', async () => {
+    // #935 re-audit R1: controls hold [draft-read '', payload, other].
+    // The guard refuses before any source write; the old restore
+    // rewrote every control holding the payload back to the draft —
+    // destroying content this run never touched.
+    const extraPayload = makeElement({ value: SOURCE });
+    const extraOther = makeElement({ value: 'THIRD PARTY DRAFT' });
+    const page = makePage({
+        source: '',
+        extraTextareas: [extraPayload, extraOther],
+    });
+    const h = makeHarness({ page });
+    await h.send(pairingMessage(), SUBMIT_SENDER);
+    assert.equal(h.calls.ack[0].result, 'draft_changed');
+    // Every source field keeps its exact prior bytes.
+    assert.equal(page.textarea.value, '');
+    assert.equal(extraPayload.value, SOURCE);
+    assert.equal(extraOther.value, 'THIRD PARTY DRAFT');
+    // Task/language writes from this run are restored.
+    assert.equal(page.taskSelect.value, '');
+    assert.equal(page.langSelect.value, '');
+});
+
+test('an edit landing during the read-back hash fails closed', async () => {
+    // #935 re-audit R2: the final crypto.subtle.digest await let a
+    // user edit slip between verification and `filled`. The live
+    // form is now re-resolved after the last async boundary.
+    const page = makePage({
+        source: '',
+        onDigest: async (text) => {
+            // Only the read-back hash of the just-written payload:
+            // the early payload-integrity digest runs while the
+            // textarea is still empty.
+            if (text === SOURCE && page.textarea.value === SOURCE) {
+                page.textarea.value = 'NEW EDIT DURING HASH';
+            }
+        },
+    });
+    const h = makeHarness({ page });
+    await h.send(pairingMessage(), SUBMIT_SENDER);
+    assert.equal(h.calls.ack[0].result, 'error');
+    // The user's later edit is preserved; task/language restored.
+    assert.equal(page.textarea.value, 'NEW EDIT DURING HASH');
+    assert.equal(page.taskSelect.value, '');
+    assert.equal(page.langSelect.value, '');
+});
+
+test('page-wide key input never approves the draft replacement', async () => {
+    // #935 re-audit R3: a trusted 'r' keydown targeted at the source
+    // editor must not substitute for pressing the dialog's replace
+    // button. With the document-level key path removed, only the
+    // timeout keeps the draft.
+    const page = makePage({
+        source: DRAFT,
+        confirmChoice: null,
+        onDialog: () => {
+            for (const l of page.document._keyListeners) {
+                if (l.type === 'keydown') {
+                    l.fn({ key: 'r', isTrusted: true });
+                }
+            }
+        },
+    });
+    const h = makeHarness({
+        page,
+        claimPayload: { ...PAYLOAD, confirm_timeout_ms: 1000 },
+    });
+    await h.send(pairingMessage(), SUBMIT_SENDER);
+    assert.equal(h.calls.ack[0].result, 'draft_exists');
+    assert.equal(page.textarea.value, DRAFT);
     assert.equal(page.taskSelect.value, '');
     assert.equal(page.langSelect.value, '');
 });
