@@ -76,20 +76,26 @@ pub(crate) enum HandoffOutcome {
         draft_sha256: Option<String>,
     },
     /// The draft drifted from the snapshot shown at the in-page
-    /// confirmation; nothing was overwritten.
-    DraftChanged,
+    /// confirmation; nothing was overwritten. `detail` is the
+    /// extension's machine-safe phase note when the bridge forwarded
+    /// one, so the CLI does not mislabel every drift as a confirmation
+    /// failure (#935 real-form re-audit).
+    DraftChanged {
+        /// Short phase detail reported by the extension.
+        detail: Option<String>,
+    },
     /// Extension-side failure.
     Error,
 }
 
 impl HandoffOutcome {
-    fn parse(status: &str, draft_sha256: Option<String>) -> Option<Self> {
+    fn parse(status: &str, draft_sha256: Option<String>, detail: Option<String>) -> Option<Self> {
         match status {
             "filled" => Some(Self::Filled),
             "cancelled" => Some(Self::Cancelled),
             "mismatch" => Some(Self::Mismatch),
             "draft_exists" => Some(Self::DraftExists { draft_sha256 }),
-            "draft_changed" => Some(Self::DraftChanged),
+            "draft_changed" => Some(Self::DraftChanged { detail }),
             "error" => Some(Self::Error),
             _ => None,
         }
@@ -252,10 +258,10 @@ fn outcome_error(
             "the official form already contains different source; nothing was overwritten"
                 .to_owned()
         }
-        HandoffOutcome::DraftChanged => {
-            "the browser draft changed during the in-page confirmation; nothing was \
-             overwritten — check the submit tab atc opened, then run `atc submit` again"
-                .to_owned()
+        HandoffOutcome::DraftChanged { detail } => {
+            detail.filter(|d| !d.is_empty()).unwrap_or_else(|| {
+                "the browser draft changed while atc was preparing the form".to_owned()
+            })
         }
         HandoffOutcome::Error => "the browser extension reported an error".to_owned(),
         HandoffOutcome::Filled => unreachable!("filled is not an error"),
@@ -370,7 +376,11 @@ fn poll_status(info: &BridgeInfo, trial: &str) -> std::result::Result<HandoffOut
                     .and_then(Value::as_str)
                     .filter(|s| is_sha256_hex(s))
                     .map(str::to_owned);
-                if let Some(outcome) = HandoffOutcome::parse(status, draft_sha256) {
+                let detail = value
+                    .get("detail")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                if let Some(outcome) = HandoffOutcome::parse(status, draft_sha256, detail) {
                     return Ok(outcome);
                 }
             }
@@ -430,24 +440,30 @@ mod tests {
     fn outcome_parse_covers_draft_states() {
         let sha = "a".repeat(64);
         assert_eq!(
-            HandoffOutcome::parse("draft_exists", Some(sha.clone())),
+            HandoffOutcome::parse("draft_exists", Some(sha.clone()), None),
             Some(HandoffOutcome::DraftExists {
                 draft_sha256: Some(sha.clone())
             })
         );
         assert_eq!(
-            HandoffOutcome::parse("draft_exists", None),
+            HandoffOutcome::parse("draft_exists", None, None),
             Some(HandoffOutcome::DraftExists { draft_sha256: None })
         );
         assert_eq!(
-            HandoffOutcome::parse("draft_changed", None),
-            Some(HandoffOutcome::DraftChanged)
+            HandoffOutcome::parse(
+                "draft_changed",
+                None,
+                Some("source changed during preparation".to_owned())
+            ),
+            Some(HandoffOutcome::DraftChanged {
+                detail: Some("source changed during preparation".to_owned())
+            })
         );
         assert_eq!(
-            HandoffOutcome::parse("filled", None),
+            HandoffOutcome::parse("filled", None, None),
             Some(HandoffOutcome::Filled)
         );
-        assert_eq!(HandoffOutcome::parse("bogus", None), None);
+        assert_eq!(HandoffOutcome::parse("bogus", None, None), None);
     }
 
     #[test]

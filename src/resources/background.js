@@ -1640,28 +1640,46 @@ async function atcSubmitHandoffFill(payload) {
         const aceEditor = (() => {
             const ace = window.ace;
             if (!ace) return null;
+            const usable = (ed, host) =>
+                ed &&
+                typeof ed.getValue === 'function' &&
+                typeof ed.setValue === 'function' &&
+                (ed.container
+                    ? inForm(ed.container)
+                    : host
+                      ? inForm(host)
+                      : false);
             const editors = Array.isArray(ace.editors) ? ace.editors : [];
-            const live = editors.find(
-                (e) => e && e.container && inForm(e.container)
-            );
+            const live = editors.find((e) => usable(e));
             if (live) return live;
-            if (typeof ace.edit !== 'function') return null;
+            // Hosts that never populate ace.editors (AtCoder's build
+            // leaves it undefined) still expose the live editor
+            // non-destructively: ace stores it on the rendered
+            // container's `env`, and the page may also keep it in
+            // jQuery data on the source textarea. ace.edit() is a
+            // factory, not a lookup — calling it re-renders the
+            // container and destroys the editor the user is editing.
             const roots = qsa(form, '.ace_editor');
-            if (roots.length === 0) return null;
-            try {
-                const ed = ace.edit(roots[0].parentElement || roots[0]);
-                return ed &&
-                    typeof ed.getValue === 'function' &&
-                    (!ed.container || inForm(ed.container))
-                    ? ed
-                    : null;
-            } catch {
-                return null;
+            for (const root of roots) {
+                const ed = root && root.env ? root.env.editor : null;
+                if (usable(ed, root)) return ed;
             }
+            const jq = window.jQuery || window.$;
+            if (jq && typeof jq.fn !== 'undefined') {
+                for (const ta of qsa(form, 'textarea')) {
+                    try {
+                        const ed = jq(ta).data('editor');
+                        if (usable(ed, ta)) return ed;
+                    } catch {
+                        // next textarea
+                    }
+                }
+            }
+            return null;
         })();
         const textareas = qsa(
             form,
-            "textarea[name='sourceCode'], #sourceCode, #plain-textarea"
+            "textarea[name='sourceCode'], textarea#sourceCode, textarea#plain-textarea"
         ).filter(isLive);
         if (!aceEditor && textareas.length === 0) {
             return fail('source control missing');
@@ -1697,34 +1715,69 @@ async function atcSubmitHandoffFill(payload) {
         );
     }
 
-    // Reads the current source through the *resolved* element set:
-    // the live Ace editor wins, else the first textarea holding a
-    // string value.
-    function readSource(st) {
-        if (st.aceEditor) {
-            try {
-                return st.aceEditor.getValue();
-            } catch {
-                // fall through to the textarea
-            }
-        }
-        const ta = st.textareas.find((t) => typeof t.value === 'string');
-        return ta ? ta.value : '';
+    // The task/language controls must hold the requested values, not
+    // merely offer them as options — checked after preparation writes.
+    function taskMatches(st) {
+        return st.taskSelect
+            ? st.taskSelect.value === payload.task
+            : norm(st.taskInput.value) === payload.task;
     }
 
-    // Every writable source control as {get, set} pairs over the
-    // resolved element set — used for the all-controls payload check,
-    // the guarded write, and read-back verification.
+    // An element counts as a visible source editor unless the DOM
+    // explicitly hides it. AtCoder keeps the plain-textarea mirror
+    // hidden while Ace is active and hides the Ace container while
+    // plain editing is active; the visible control is the draft the
+    // user is actually editing.
+    function elementShown(el) {
+        if (!el || el.isConnected === false || el.hidden === true) {
+            return false;
+        }
+        const style = el.style;
+        if (
+            style &&
+            (style.display === 'none' ||
+                style.visibility === 'hidden' ||
+                style.visibility === 'collapse')
+        ) {
+            return false;
+        }
+        if (typeof getComputedStyle === 'function') {
+            try {
+                const computed = getComputedStyle(el);
+                if (
+                    computed &&
+                    (computed.display === 'none' ||
+                        computed.visibility === 'hidden' ||
+                        computed.visibility === 'collapse')
+                ) {
+                    return false;
+                }
+            } catch {
+                // computed style is best-effort; inline checks stand
+            }
+        }
+        return true;
+    }
+
+    // Every writable source control as {get, set, shown} pairs over
+    // the resolved element set — used for draft identity, the guarded
+    // write, and read-back verification. Ace and the plain-textarea
+    // mirror may legitimately hold different bytes (the mirror is
+    // only synchronized on submit or editor toggles), so guards
+    // compare draft *values*, never require every control to equal
+    // the primary editor (#935 real-form re-audit).
     function sourceControls(st) {
         const controls = [];
         if (st.aceEditor) {
             controls.push({
+                shown: elementShown(st.aceEditor.container || st.aceEditor),
                 get: () => st.aceEditor.getValue(),
                 set: (v) => st.aceEditor.setValue(v, -1),
             });
         }
         for (const ta of st.textareas) {
             controls.push({
+                shown: elementShown(ta),
                 get: () => ta.value,
                 set: (v) => {
                     ta.value = v;
@@ -1734,6 +1787,60 @@ async function atcSubmitHandoffFill(payload) {
             });
         }
         return controls;
+    }
+
+    // Reads the authoritative draft: the visible editor first, then
+    // the remaining controls in resolution order. A hidden mirror is
+    // never allowed to mask the editor the user is editing.
+    function readSource(st) {
+        const controls = sourceControls(st);
+        const ordered = controls
+            .filter((c) => c.shown)
+            .concat(controls.filter((c) => !c.shown));
+        for (const c of ordered) {
+            try {
+                const value = c.get();
+                if (typeof value === 'string') return value;
+            } catch {
+                // try the next control
+            }
+        }
+        return '';
+    }
+
+    // The controls that determine the draft identity: every visible
+    // source editor, or all controls when visibility cannot be
+    // determined. Hidden mirrors are synchronized on write but do
+    // not create a draft of their own.
+    function relevantControls(st) {
+        const controls = sourceControls(st);
+        const shown = controls.filter((c) => c.shown);
+        return shown.length > 0 ? shown : controls;
+    }
+
+    // Distinct non-empty draft values, sorted for a stable identity.
+    // Empty mirrors do not create a draft; any non-empty value does.
+    function draftValues(st) {
+        const values = [];
+        for (const c of relevantControls(st)) {
+            try {
+                const value = normalizeSource(c.get());
+                if (value !== '' && !values.includes(value)) {
+                    values.push(value);
+                }
+            } catch {
+                // unreadable control: not part of the draft identity
+            }
+        }
+        return values.sort();
+    }
+
+    function sameDraftValues(a, b) {
+        return a.length === b.length && a.every((v, i) => v === b[i]);
+    }
+
+    function draftIdentity(values) {
+        return values.length === 1 ? values[0] : JSON.stringify(values);
     }
 
     // Writes the payload to every resolved source control and returns
@@ -1770,31 +1877,50 @@ async function atcSubmitHandoffFill(payload) {
     }
 
     // Restores the task/language controls this run may have changed.
-    // Source controls are handled separately by restoreSource, which
-    // is only invoked for controls the write actually touched — a
-    // pre-write guard failure must never rewrite source fields that
-    // already held the payload or a third value (#935 re-audit R1).
-    function restoreTaskLang(st, origTask, origLang) {
+    // AtCoder swaps the named language select when the task changes,
+    // so restoration re-resolves after the task write and only then
+    // puts the original language back on the select that belongs to
+    // the original task. Source controls are handled separately by
+    // restoreSource, which is only invoked for controls the write
+    // actually touched — a pre-write guard failure must never rewrite
+    // source fields that already held the payload or a third value
+    // (#935 re-audit R1).
+    async function restoreTaskLang(st, origTask, origLang) {
         try {
-            if (st.taskSelect && st.taskSelect.value === payload.task) {
-                st.taskSelect.value = origTask;
-                st.taskSelect.dispatchEvent(
+            let cur = st && st.ok ? st : resolveForm();
+            // Compare-and-restore: only revert a control that still
+            // holds the value this attempt wrote. A third value — a
+            // later page-side selection — is never overwritten.
+            if (
+                cur.taskSelect &&
+                cur.taskSelect.value !== origTask &&
+                cur.taskSelect.value === payload.task
+            ) {
+                cur.taskSelect.value = origTask;
+                cur.taskSelect.dispatchEvent(
+                    new Event('change', { bubbles: true })
+                );
+                await sleep();
+                const next = resolveForm();
+                if (next.ok) cur = next;
+            }
+            if (
+                cur.taskInput &&
+                cur.taskInput.value !== origTask &&
+                norm(cur.taskInput.value) === payload.task
+            ) {
+                cur.taskInput.value = origTask;
+                cur.taskInput.dispatchEvent(
                     new Event('change', { bubbles: true })
                 );
             }
             if (
-                st.taskInput &&
-                st.taskInput.value !== origTask &&
-                norm(st.taskInput.value) === payload.task
+                cur.langSelect &&
+                cur.langSelect.value !== origLang &&
+                cur.langSelect.value === payload.language_id
             ) {
-                st.taskInput.value = origTask;
-                st.taskInput.dispatchEvent(
-                    new Event('change', { bubbles: true })
-                );
-            }
-            if (st.langSelect && st.langSelect.value === payload.language_id) {
-                st.langSelect.value = origLang;
-                st.langSelect.dispatchEvent(
+                cur.langSelect.value = origLang;
+                cur.langSelect.dispatchEvent(
                     new Event('change', { bubbles: true })
                 );
             }
@@ -1826,18 +1952,19 @@ async function atcSubmitHandoffFill(payload) {
                 detail: 'task or language option missing or ambiguous',
             });
         }
-        // Draft decision. `empty` is strictly '' after normalization —
-        // a whitespace-only draft counts as `different` (safer).
-        const draftRaw = readSource(st);
-        const draftNorm = normalizeSource(draftRaw);
+        // Draft decision over the relevant source controls. Empty
+        // mirrors do not create a draft, but any non-empty value in
+        // the editor the user can see is part of the identity the
+        // user approves or keeps.
+        const draftVals = draftValues(st);
         const draftState =
-            draftNorm === ''
+            draftVals.length === 0
                 ? 'empty'
-                : draftNorm === payloadSource
+                : draftVals.length === 1 && draftVals[0] === payloadSource
                   ? 'same'
                   : 'different';
         if (draftState === 'different') {
-            const draftSha = await sha256Hex(draftNorm);
+            const draftSha = await sha256Hex(draftIdentity(draftVals));
             // The user decides keep/replace/cancel inside this page,
             // on this document — never via a CLI/TUI re-submit.
             const choice = await confirmDraftReplace({
@@ -1859,7 +1986,7 @@ async function atcSubmitHandoffFill(payload) {
                 });
             }
             // Replacement approved in-page: re-resolve and require the
-            // draft to be byte-identical to what was shown, checked
+            // whole draft identity to be unchanged, checked
             // synchronously — any edit during the prompt fails closed.
             const st2 = resolveForm();
             if (!st2.ok) {
@@ -1870,75 +1997,110 @@ async function atcSubmitHandoffFill(payload) {
                     detail: 'form changed during draft confirmation',
                 });
             }
-            const nowNorm = normalizeSource(readSource(st2));
-            if (nowNorm !== draftNorm) {
+            const nowVals = draftValues(st2);
+            if (!sameDraftValues(nowVals, draftVals)) {
                 return out('draft_changed', {
-                    draft_sha256: await sha256Hex(nowNorm),
+                    draft_sha256: await sha256Hex(draftIdentity(nowVals)),
                     detail:
                         'draft changed during confirmation; nothing was overwritten',
                 });
             }
             st = st2;
         }
-        // The decision snapshot every later check compares against.
-        const approvedDraftNorm = draftNorm;
+        // The draft values every later check compares against. This
+        // is a set, not a single primary string: the visible editor
+        // and the hidden submit mirror may legitimately differ.
+        const approvedDraftValues = draftVals;
         // --- Phase 2: guarded writes ---------------------------------
         // Snapshot the original control values for failure restore.
         const origTask = st.taskSelect
             ? st.taskSelect.value
             : st.taskInput.value;
         const origLang = st.langSelect.value;
-        // Immediately before touching anything, require the draft to
-        // still equal the decision snapshot (closes the async window
-        // between the phase-1 read and the first write).
-        if (normalizeSource(readSource(st)) !== approvedDraftNorm) {
-            const drift = normalizeSource(readSource(st));
+        // Immediately before touching anything, require the draft
+        // identity to still equal the decision snapshot (closes the
+        // async window between the phase-1 read and the first write).
+        const beforeWriteVals = draftValues(st);
+        if (!sameDraftValues(beforeWriteVals, approvedDraftValues)) {
             return out('draft_changed', {
-                draft_sha256: await sha256Hex(drift),
+                draft_sha256: await sha256Hex(draftIdentity(beforeWriteVals)),
                 detail: 'draft changed before write; nothing was overwritten',
             });
         }
-        if (st.taskSelect && st.taskSelect.value !== payload.task) {
-            st.taskSelect.value = payload.task;
-            st.taskSelect.dispatchEvent(new Event('change', { bubbles: true }));
+        // Prepare task first, then language: AtCoder swaps the named
+        // language select when the task changes, so the language write
+        // must target the select resolved after the task write. Each
+        // stage re-resolves from the live DOM before the next write.
+        let stPrep = st;
+        if (
+            stPrep.taskSelect &&
+            stPrep.taskSelect.value !== payload.task
+        ) {
+            stPrep.taskSelect.value = payload.task;
+            stPrep.taskSelect.dispatchEvent(
+                new Event('change', { bubbles: true })
+            );
+            await sleep();
+            const stTask = resolveForm();
+            if (!stTask.ok || !optionsValid(stTask)) {
+                await restoreTaskLang(
+                    stTask.ok ? stTask : stPrep,
+                    origTask,
+                    origLang
+                );
+                return out('error', {
+                    detail: stTask.ok
+                        ? 'form changed during task preparation'
+                        : stTask.detail,
+                });
+            }
+            stPrep = stTask;
         }
-        if (st.langSelect.value !== payload.language_id) {
-            st.langSelect.value = payload.language_id;
-            st.langSelect.dispatchEvent(new Event('change', { bubbles: true }));
+        if (stPrep.langSelect.value !== payload.language_id) {
+            stPrep.langSelect.value = payload.language_id;
+            stPrep.langSelect.dispatchEvent(
+                new Event('change', { bubbles: true })
+            );
         }
         // Change handlers may replace form elements or rewrite the
         // source: let them run, then re-resolve from the live DOM.
         await sleep();
         const st3 = resolveForm();
-        if (!st3.ok || !optionsValid(st3)) {
+        if (
+            !st3.ok ||
+            !optionsValid(st3) ||
+            !taskMatches(st3) ||
+            st3.langSelect.value !== payload.language_id
+        ) {
             // The source was never written on this path: restore only
             // the task/language controls, never source fields.
-            restoreTaskLang(st3.ok ? st3 : st, origTask, origLang);
+            await restoreTaskLang(st3.ok ? st3 : stPrep, origTask, origLang);
             return out('error', {
                 detail: st3.ok
                     ? 'form changed during preparation'
                     : st3.detail,
             });
         }
-        // Draft guard before the source write: every writable control
-        // must hold either the approved draft or the payload already.
-        // A third value means unknown content appeared — never
-        // overwrite it.
-        const controls3 = sourceControls(st3);
-        const guard = controls3.map((c) => normalizeSource(c.get()));
-        const allPayload = guard.every((v) => v === payloadSource);
-        const allApproved = guard.every(
-            (v) => v === approvedDraftNorm || v === payloadSource
+        // Draft guard before the source write: every relevant source
+        // control must be empty, already hold the payload, or hold one
+        // of the draft values the user saw and approved. A new third
+        // value means unknown content appeared — never overwrite it.
+        // Empty is always safe to fill because it holds no user bytes.
+        const guard = relevantControls(st3).map((c) =>
+            normalizeSource(c.get())
         );
-        if (!allPayload && !allApproved) {
-            const drift = guard.find(
-                (v) => v !== approvedDraftNorm && v !== payloadSource
-            );
+        const drift = guard.find(
+            (v) =>
+                v !== '' &&
+                v !== payloadSource &&
+                !approvedDraftValues.includes(v)
+        );
+        if (drift !== undefined) {
             // Pre-write refusal: nothing on the source controls was
             // touched, so only task/language may need restoring.
-            restoreTaskLang(st3, origTask, origLang);
+            await restoreTaskLang(st3, origTask, origLang);
             return out('draft_changed', {
-                draft_sha256: await sha256Hex(drift || ''),
+                draft_sha256: await sha256Hex(drift),
                 detail:
                     'source changed during preparation; nothing was overwritten',
             });
@@ -1951,7 +2113,7 @@ async function atcSubmitHandoffFill(payload) {
         await sleep();
         const st4 = resolveForm();
         if (!st4.ok || !optionsValid(st4)) {
-            restoreTaskLang(st4.ok ? st4 : st3, origTask, origLang);
+            await restoreTaskLang(st4.ok ? st4 : st3, origTask, origLang);
             restoreSource(writtenControls);
             return out('error', {
                 detail: st4.ok
@@ -1969,7 +2131,7 @@ async function atcSubmitHandoffFill(payload) {
             (c) => normalizeSource(c.get()) === payloadSource
         );
         if (!taskOk || !langOk || !allWritten || written !== payloadSource) {
-            restoreTaskLang(st4, origTask, origLang);
+            await restoreTaskLang(st4, origTask, origLang);
             restoreSource(writtenControls);
             return out('error', {
                 detail: 'post-write verification failed; previous values restored',
@@ -1994,7 +2156,7 @@ async function atcSubmitHandoffFill(payload) {
                 (c) => normalizeSource(c.get()) === payloadSource
             );
         if (!finalOk) {
-            restoreTaskLang(st5.ok ? st5 : st4, origTask, origLang);
+            await restoreTaskLang(st5.ok ? st5 : st4, origTask, origLang);
             restoreSource(writtenControls);
             return out('error', {
                 detail: 'post-write verification failed; previous values restored',

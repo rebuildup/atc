@@ -68,6 +68,19 @@ apply the full matrix mechanically to every change.
   `workflow_dispatch` → release (3 OS + release build).
 - Release/freeze: `mise run validate:release` on the frozen
   candidate; the CI release lane is the full matrix entry point.
+  Releases that change external official-form integrations (submit,
+  login, browser handoff) also require real-machine operation of the
+  affected flow on the actual official page up to the final Submit
+  control, using the frozen binary and its exported/reloaded
+  extension; fixtures and CI prepared output do not substitute.
+- Real-machine verification is non-interfering: it runs in a
+  dedicated, agent-owned browser profile, workspace, and bridge —
+  never the operator's interactive browser, credentials, or
+  development processes. Side effects such as `open_url` must not
+  open tabs in the operator's browser. Never kill processes by
+  image/name; reclaim only the PIDs/profiles this verification
+  started, matched by PID. Auxiliary/mock bridge runs are labelled
+  as such and never count as real-path evidence.
 - `main` is only updated through the promotion contract in design
   doc §11: the active `release-x-y-z` branch (cut from `main`)
   integrates ticket PRs, the frozen candidate ships via an
