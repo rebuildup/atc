@@ -1,10 +1,10 @@
 # 症状から探すトラブル解決
 
-まず `atc --version` が `atc 3.4.2` であることを確かめます。以下の「確認」は、問題の起きた作業ディレクトリと同じシェルで行ってください。
+まず `atc --version` が `atc 3.4.3` であることを確かめます。以下の「確認」は、問題の起きた作業ディレクトリと同じシェルで行ってください。
 
 | 症状 | 確認 | 復旧 | 成功の目印 |
 | --- | --- | --- | --- |
-| `atc` が見つからない・別製品が起動する | macOS / Linux は `type -a atc`、PowerShell は `Get-Command atc -All`。 | [インストール手順](install.md) に沿って実在する配置先を PATH に入れ、古い版や同名製品より前に置く。mise を使うなら `mise exec -- atc --version` と通常の実行を比べる。 | パスが意図どおりで `atc 3.4.2`。 |
+| `atc` が見つからない・別製品が起動する | macOS / Linux は `type -a atc`、PowerShell は `Get-Command atc -All`。 | [インストール手順](install.md) に沿って実在する配置先を PATH に入れ、古い版や同名製品より前に置く。mise を使うなら `mise exec -- atc --version` と通常の実行を比べる。 | パスが意図どおりで `atc 3.4.3`。 |
 | mise 経由だけ Cargo が見つからない | `cargo --version` と `mise exec -- cargo --version` を比較。`atc doctor` の `cargo present but --version failed` も確認。 | mise の Cargo shim が先なら、作業場の mise に使う Rust を設定するか、rustup の Cargo が先に見つかるシェルで atc バイナリを直接使う。 | 同じシェルで `cargo --version` と `rustc --version` が動き、診断の Cargo 項目が通る。 |
 | Rust の指定版がない・違う | `atc doctor` の `rust-environment` で要求版と実測値、`RUSTUP_TOOLCHAIN` による固定を確認。 | rustup で要求版を導入するか、シェルの明示上書きを外す。[OS ごとのコマンド](rust-environment.md) | 要求版と実測版が一致し、`FAIL` が消える。 |
 | `Rust files differ from the generated environment` | `atc --json doctor --inspect-rust --rust-contest abc081` の `status` を見る。`modified` は管理ファイルが記録と実際に異なる状態です。v3.4.0 が作成した記録もそのまま認識します。 | `Cargo.toml`、`Cargo.lock`、`rust-toolchain.toml`、`.cargo/config.toml` を確認し、そのままコンテスト内で `atc doctor` と `atc test` を実行。上書きや強制更新はせず、計画 ID がなければ適用しない。[表示と対処](rust-environment.md) | 診断とテストが通れば、`modified` のままでもその環境で作業できる。 |
