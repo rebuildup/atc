@@ -750,6 +750,47 @@ test('the visible plain textarea is authoritative over a hidden Ace mirror', asy
     assert.equal(page.textarea.value, SOURCE);
 });
 
+test('ace editor resolves via container env without calling ace.edit', async () => {
+    // AtCoder's ace build leaves `ace.editors` undefined and exposes
+    // the live editor on the rendered container's `env`. `ace.edit()`
+    // is a factory that re-renders the container — resolving through
+    // it destroyed the user's editor on the real form (#935).
+    const page = makePage({ source: '', useAce: true });
+    let aceEditCalls = 0;
+    page.window.ace = {
+        edit() {
+            aceEditCalls += 1;
+            throw new Error('ace.edit must never be called');
+        },
+    };
+    page.form._aceRoot.env = { editor: page.aceEditor };
+    const h = makeHarness({ page });
+    await h.send(pairingMessage(), SUBMIT_SENDER);
+    assert.equal(h.calls.ack[0].result, 'filled');
+    assert.equal(aceEditCalls, 0);
+    assert.equal(page.aceEditor.getValue(), SOURCE);
+    assert.equal(page.textarea.value, SOURCE);
+});
+
+test('ace editor resolves via jQuery data when env is absent', async () => {
+    const page = makePage({ source: '', useAce: true });
+    page.window.ace = {
+        edit() {
+            throw new Error('ace.edit must never be called');
+        },
+    };
+    const jq = () => ({
+        data: (key) => (key === 'editor' ? page.aceEditor : undefined),
+    });
+    jq.fn = {};
+    page.window.jQuery = jq;
+    const h = makeHarness({ page });
+    await h.send(pairingMessage(), SUBMIT_SENDER);
+    assert.equal(h.calls.ack[0].result, 'filled');
+    assert.equal(page.aceEditor.getValue(), SOURCE);
+    assert.equal(page.textarea.value, SOURCE);
+});
+
 test('a non-textarea #sourceCode container is never a source control', async () => {
     const container = makeElement({
         tagName: 'DIV',

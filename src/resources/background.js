@@ -1640,24 +1640,42 @@ async function atcSubmitHandoffFill(payload) {
         const aceEditor = (() => {
             const ace = window.ace;
             if (!ace) return null;
+            const usable = (ed, host) =>
+                ed &&
+                typeof ed.getValue === 'function' &&
+                typeof ed.setValue === 'function' &&
+                (ed.container
+                    ? inForm(ed.container)
+                    : host
+                      ? inForm(host)
+                      : false);
             const editors = Array.isArray(ace.editors) ? ace.editors : [];
-            const live = editors.find(
-                (e) => e && e.container && inForm(e.container)
-            );
+            const live = editors.find((e) => usable(e));
             if (live) return live;
-            if (typeof ace.edit !== 'function') return null;
+            // Hosts that never populate ace.editors (AtCoder's build
+            // leaves it undefined) still expose the live editor
+            // non-destructively: ace stores it on the rendered
+            // container's `env`, and the page may also keep it in
+            // jQuery data on the source textarea. ace.edit() is a
+            // factory, not a lookup — calling it re-renders the
+            // container and destroys the editor the user is editing.
             const roots = qsa(form, '.ace_editor');
-            if (roots.length === 0) return null;
-            try {
-                const ed = ace.edit(roots[0].parentElement || roots[0]);
-                return ed &&
-                    typeof ed.getValue === 'function' &&
-                    (!ed.container || inForm(ed.container))
-                    ? ed
-                    : null;
-            } catch {
-                return null;
+            for (const root of roots) {
+                const ed = root && root.env ? root.env.editor : null;
+                if (usable(ed, root)) return ed;
             }
+            const jq = window.jQuery || window.$;
+            if (jq && typeof jq.fn !== 'undefined') {
+                for (const ta of qsa(form, 'textarea')) {
+                    try {
+                        const ed = jq(ta).data('editor');
+                        if (usable(ed, ta)) return ed;
+                    } catch {
+                        // next textarea
+                    }
+                }
+            }
+            return null;
         })();
         const textareas = qsa(
             form,
