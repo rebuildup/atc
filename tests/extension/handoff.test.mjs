@@ -63,8 +63,49 @@ function makeOption(value, text) {
     return { value, text };
 }
 
+// Tiny matcher for the source-control selector used by the fill. It
+// deliberately distinguishes `textarea#sourceCode` from a bare
+// `#sourceCode`: the real page has a non-textarea container with that
+// id, and only the textarea-tagged alternatives may match it.
+function sourceNodeMatches(node, sel) {
+    const tag = String(node && node.tagName || '').toUpperCase();
+    const isTextarea = tag === 'TEXTAREA';
+    if (
+        sel.includes("textarea[name='sourceCode']") &&
+        isTextarea &&
+        node.name === 'sourceCode'
+    ) {
+        return true;
+    }
+    if (sel.includes('textarea#sourceCode') && isTextarea && node.id === 'sourceCode') {
+        return true;
+    }
+    if (
+        sel.includes('textarea#plain-textarea') &&
+        isTextarea &&
+        node.id === 'plain-textarea'
+    ) {
+        return true;
+    }
+    // Legacy broad alternatives matched any tag; keep that behavior
+    // only when the selector really has a bare id alternative.
+    if (!sel.includes('textarea#sourceCode') && node.id === 'sourceCode') {
+        return true;
+    }
+    if (!sel.includes('textarea#plain-textarea') && node.id === 'plain-textarea') {
+        return true;
+    }
+    return false;
+}
+
 function makeElement(attrs = {}) {
     return {
+        tagName: attrs.tagName || 'div',
+        name: attrs.name,
+        id: attrs.id,
+        hidden: !!attrs.hidden,
+        isConnected: attrs.isConnected !== false,
+        style: attrs.style || {},
         value: attrs.value || '',
         options: attrs.options || [],
         listeners: [],
@@ -172,12 +213,25 @@ function answerDialog(host, choice, before) {
     throw new Error(`dialog button not found: ${choice}`);
 }
 
+function makeTextarea(value, id) {
+    return makeElement({
+        tagName: 'TEXTAREA',
+        name: 'sourceCode',
+        id,
+        value,
+    });
+}
+
 function makePage({
     task = 'abc350_a',
     taskMode = 'select', // 'select' | 'input' | 'none'
     languageId = '6900',
     languageName = 'Rust (1.89.0)',
     source = '',
+    // Ace and the plain-textarea submit mirror may hold different
+    // bytes on the real form; default both to `source`.
+    aceSource,
+    textareaSource,
     useAce = false,
     pathname = '/contests/abc350/submit',
     // How the in-page draft confirmation is answered: 'keep' (the
@@ -206,10 +260,21 @@ function makePage({
     // When false the primary source textarea is not inside the submit
     // form at all (it counts as a foreign field).
     formHasSource = true,
+    // Non-textarea nodes that share the page's source-ish ids (the
+    // real `#sourceCode` container div). They must never be treated
+    // as writable source controls.
+    sourceContainers = [],
+    // Real AtCoder swaps the named language select when the task
+    // changes. When true the fake page starts on task B with its own
+    // language select and swaps to task A's select on change.
+    taskLanguageSwap = false,
 } = {}) {
     const taskSelect =
         taskMode === 'select'
             ? makeElement({
+                  tagName: 'SELECT',
+                  name: 'data.TaskScreenName',
+                  id: 'select-task',
                   value: '',
                   options: [
                       makeOption('', 'Select task'),
@@ -219,26 +284,56 @@ function makePage({
               })
             : null;
     const taskInput =
-        taskMode === 'input' ? makeElement({ value: task }) : null;
-    const langSelect = makeElement({
-        value: '',
-        options: [
-            makeOption('', 'Language'),
-            makeOption(languageId, languageName),
-            makeOption('7000', 'C++ (GCC 13.2.0)'),
-        ],
-    });
-    const form = makeElement({
-        querySelect: taskSelect,
-        queryInput: taskInput,
-    });
+        taskMode === 'input'
+            ? makeElement({
+                  tagName: 'INPUT',
+                  name: 'data.TaskScreenName',
+                  id: 'select-task',
+                  value: task,
+              })
+            : null;
+    const makeLangSelect = (value) =>
+        makeElement({
+            tagName: 'SELECT',
+            name: 'data.LanguageId',
+            value,
+            options: [
+                makeOption('', 'Language'),
+                makeOption(languageId, languageName),
+                makeOption('7000', 'C++ (GCC 13.2.0)'),
+            ],
+        });
+    // taskLanguageSwap models the real per-task language selects:
+    // `langSelect` belongs to the initially selected task B, and
+    // `altLangSelect` belongs to task A and becomes the named select
+    // once the task control switches.
+    const langSelect = makeLangSelect(taskLanguageSwap ? '7000' : '');
+    const altLangSelect = taskLanguageSwap ? makeLangSelect('7000') : null;
+    const form = makeElement({ tagName: 'FORM' });
     langSelect.closest = () => form;
-    const textarea = makeElement({ value: source });
+    if (altLangSelect) altLangSelect.closest = () => form;
+    if (taskLanguageSwap && taskSelect) {
+        taskSelect.value = 'abc350_b';
+        taskSelect.onEvent = (ev) => {
+            if (ev && ev.type === 'change') {
+                document._langSelects =
+                    taskSelect.value === 'abc350_a'
+                        ? [altLangSelect]
+                        : [langSelect];
+            }
+        };
+    }
+    const textarea = makeElement({
+        tagName: 'TEXTAREA',
+        name: 'sourceCode',
+        id: 'plain-textarea',
+        value: textareaSource ?? source,
+    });
     const textareas = [textarea, ...extraTextareas];
     const aceEditor = useAce
         ? {
-              container: { marker: 'ace-container' },
-              _value: source,
+              container: { marker: 'ace-container', style: {}, isConnected: true },
+              _value: aceSource ?? source,
               getValue() {
                   return this._value;
               },
@@ -250,16 +345,22 @@ function makePage({
     const aceRoot = useAce ? { parentElement: aceEditor.container } : null;
     // The submit form owns its source controls: only fields reachable
     // through form.querySelectorAll / form.contains are writable.
+    const formSourceNodes = formHasSource
+        ? [textarea, ...extraTextareas, ...sourceContainers]
+        : [...extraTextareas, ...sourceContainers];
     form._textareas = formHasSource
         ? [textarea, ...extraTextareas]
         : [...extraTextareas];
+    form._sourceNodes = formSourceNodes;
     form._aceRoot = aceRoot;
     form._aceContainer = aceEditor ? aceEditor.container : null;
     form._aceInForm = aceInForm;
     form.querySelectorAll = function (sel) {
         if (sel.includes('select[')) return taskSelect ? [taskSelect] : [];
         if (sel.includes('input[')) return taskInput ? [taskInput] : [];
-        if (sel.includes('textarea')) return [...this._textareas];
+        if (sel.includes('textarea') || sel.includes('#sourceCode') || sel.includes('#plain-textarea')) {
+            return this._sourceNodes.filter((node) => sourceNodeMatches(node, sel));
+        }
         if (sel.includes('.ace_editor')) {
             return this._aceRoot ? [this._aceRoot] : [];
         }
@@ -285,6 +386,7 @@ function makePage({
         taskSelect,
         taskInput,
         langSelect,
+        altLangSelect,
         form,
         textarea,
         aceEditor,
@@ -312,9 +414,9 @@ function makePage({
         _langSelects: [langSelect],
         // Document-wide queries still see foreign fields — the point
         // of the ownership fix is that the fill never uses them.
-        _textareas: formHasSource
-            ? [...textareas, ...foreignTextareas]
-            : [...extraTextareas, ...foreignTextareas, textarea],
+        _sourceNodes: formHasSource
+            ? [...formSourceNodes, ...foreignTextareas]
+            : [...extraTextareas, ...sourceContainers, ...foreignTextareas, textarea],
         _aceRoot: aceRoot,
         _aceContainer: aceEditor ? aceEditor.container : null,
         body,
@@ -331,7 +433,9 @@ function makePage({
         },
         querySelectorAll(sel) {
             if (sel.includes('data.LanguageId')) return this._langSelects;
-            if (sel.includes('textarea')) return this._textareas;
+            if (sel.includes('textarea') || sel.includes('#sourceCode') || sel.includes('#plain-textarea')) {
+                return this._sourceNodes.filter((node) => sourceNodeMatches(node, sel));
+            }
             return [];
         },
         querySelector(sel) {
@@ -581,6 +685,21 @@ test('handoff fills the official form and acks filled', async () => {
     assert.equal(inject.target.tabId, 7);
 });
 
+test('task change writes the language on the swapped select', async () => {
+    // Real AtCoder keeps one language select per task and swaps the
+    // named control on task change: the fill must re-resolve before
+    // writing the language or it lands on the stale select (#935).
+    const page = makePage({ source: '', taskLanguageSwap: true });
+    const h = makeHarness({ page });
+    await h.send(pairingMessage(), SUBMIT_SENDER);
+    assert.equal(h.calls.ack[0].result, 'filled');
+    assert.equal(page.taskSelect.value, 'abc350_a');
+    assert.equal(page.altLangSelect.value, '6900');
+    // The task-B select keeps its own value and is never the target.
+    assert.equal(page.langSelect.value, '7000');
+    assert.equal(page.textarea.value, SOURCE);
+});
+
 test('handoff fills through the Ace editor channel', async () => {
     const page = makePage({ source: '', useAce: true });
     const h = makeHarness({ page });
@@ -592,6 +711,58 @@ test('handoff fills through the Ace editor channel', async () => {
 
 const DRAFT = 'fn main() { /* user draft */ }';
 const DRAFT_SHA = await sha256Hex(DRAFT);
+
+test('a stable Ace draft with an empty submit mirror fills after replace', async () => {
+    // Real AtCoder shape: Ace holds the draft while the hidden
+    // plain-textarea mirror is still empty. The mirror must not make
+    // the approved draft look changed during preparation.
+    const page = makePage({
+        source: '',
+        aceSource: DRAFT,
+        textareaSource: '',
+        useAce: true,
+        confirmChoice: 'replace',
+    });
+    page.textarea.style.display = 'none';
+    const h = makeHarness({ page });
+    await h.send(pairingMessage(), SUBMIT_SENDER);
+    assert.equal(h.calls.ack[0].result, 'filled');
+    assert.equal(h.calls.ack[0].source_sha256, SOURCE_SHA);
+    assert.equal(page.aceEditor.getValue(), SOURCE);
+    assert.equal(page.textarea.value, SOURCE);
+    assert.equal(page.taskSelect.value, 'abc350_a');
+    assert.equal(page.langSelect.value, '6900');
+});
+
+test('the visible plain textarea is authoritative over a hidden Ace mirror', async () => {
+    const page = makePage({
+        source: '',
+        aceSource: 'STALE HIDDEN ACE',
+        textareaSource: DRAFT,
+        useAce: true,
+        confirmChoice: 'replace',
+    });
+    page.aceEditor.container.style.display = 'none';
+    const h = makeHarness({ page });
+    await h.send(pairingMessage(), SUBMIT_SENDER);
+    assert.equal(h.calls.ack[0].result, 'filled');
+    assert.equal(page.aceEditor.getValue(), SOURCE);
+    assert.equal(page.textarea.value, SOURCE);
+});
+
+test('a non-textarea #sourceCode container is never a source control', async () => {
+    const container = makeElement({
+        tagName: 'DIV',
+        id: 'sourceCode',
+        value: 'UNCHANGED CONTAINER',
+    });
+    const page = makePage({ source: '', sourceContainers: [container] });
+    const h = makeHarness({ page });
+    await h.send(pairingMessage(), SUBMIT_SENDER);
+    assert.equal(h.calls.ack[0].result, 'filled');
+    assert.equal(page.textarea.value, SOURCE);
+    assert.equal(container.value, 'UNCHANGED CONTAINER');
+});
 
 test('different draft kept by the in-page confirmation changes nothing', async () => {
     const page = makePage({ source: DRAFT, confirmChoice: 'keep' });
@@ -703,23 +874,32 @@ test('draft drift during the in-page confirmation fails closed', async () => {
 });
 
 test('a pre-write guard refusal never rewrites untouched source fields', async () => {
-    // #935 re-audit R1: controls hold [draft-read '', payload, other].
+    // #935 re-audit R1: the user approves replacing the observed
+    // drafts, then task preparation introduces a *new* third value.
     // The guard refuses before any source write; the old restore
     // rewrote every control holding the payload back to the draft —
     // destroying content this run never touched.
-    const extraPayload = makeElement({ value: SOURCE });
-    const extraOther = makeElement({ value: 'THIRD PARTY DRAFT' });
+    const extraPayload = makeTextarea(SOURCE, 'extra-payload');
+    const extraOther = makeTextarea('THIRD PARTY DRAFT', 'extra-other');
     const page = makePage({
         source: '',
         extraTextareas: [extraPayload, extraOther],
+        confirmChoice: 'replace',
     });
+    page.taskSelect.onEvent = (ev) => {
+        if (ev && ev.type === 'change') {
+            extraOther.value = 'NEW THIRD DURING PREP';
+        }
+    };
     const h = makeHarness({ page });
     await h.send(pairingMessage(), SUBMIT_SENDER);
     assert.equal(h.calls.ack[0].result, 'draft_changed');
-    // Every source field keeps its exact prior bytes.
+    // Every source field keeps its exact prior bytes: the primary and
+    // the untouched approved field are not rewritten, and the page's
+    // own new value is preserved rather than overwritten.
     assert.equal(page.textarea.value, '');
     assert.equal(extraPayload.value, SOURCE);
-    assert.equal(extraOther.value, 'THIRD PARTY DRAFT');
+    assert.equal(extraOther.value, 'NEW THIRD DURING PREP');
     // Task/language writes from this run are restored.
     assert.equal(page.taskSelect.value, '');
     assert.equal(page.langSelect.value, '');
@@ -781,7 +961,7 @@ test('a same-selector source field in another form is never written', async () =
     // empty source field while an unrelated form holds another empty
     // field matching the same selector. Only the in-form field is a
     // submit target.
-    const foreign = makeElement({ value: '' });
+    const foreign = makeTextarea('', 'foreign-source');
     const page = makePage({ source: '', foreignTextareas: [foreign] });
     const h = makeHarness({ page });
     await h.send(pairingMessage(), SUBMIT_SENDER);
@@ -796,7 +976,7 @@ test('no source control inside the submit form fails closed', async () => {
     // #935 form-ownership counterexample 2: the submit form has no
     // source field at all; only a foreign form's empty field matches
     // the document-wide selector. Nothing may be written anywhere.
-    const foreign = makeElement({ value: '' });
+    const foreign = makeTextarea('', 'foreign-source');
     const page = makePage({
         source: '',
         formHasSource: false,
@@ -812,7 +992,7 @@ test('no source control inside the submit form fails closed', async () => {
 });
 
 test('an Ace editor outside the submit form is not a source control', async () => {
-    const foreign = makeElement({ value: '' });
+    const foreign = makeTextarea('', 'foreign-source');
     const page = makePage({
         source: '',
         useAce: true,
@@ -850,12 +1030,15 @@ test('a source edit during task/language preparation is never overwritten', asyn
 test('a language change that swaps the source control writes the live element', async () => {
     const page = makePage({ source: '' });
     const liveTextarea = page.document.createElement('textarea');
+    liveTextarea.name = 'sourceCode';
+    liveTextarea.id = 'live-source';
     // The official page replaces the textarea when the language
     // changes: the fill must re-resolve and write the *live* node,
     // never the stale reference captured before the change event.
     page.langSelect.onEvent = (ev) => {
         if (ev && ev.type === 'change') {
-            page.document._textareas = [liveTextarea];
+            page.document._sourceNodes = [liveTextarea];
+            page.form._sourceNodes = [liveTextarea];
             page.form._textareas = [liveTextarea];
         }
     };

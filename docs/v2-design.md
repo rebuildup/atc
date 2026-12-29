@@ -971,6 +971,14 @@ quality-gate スキルの worker / integration / release の責務分離に
   `release` lane(3 OS + locked release build)を起動する。
   platform/packaging risk のある変更は該当 platform gate を
   先行実行する。
+- **公式フォーム実機受入**: 提出・ログイン・ブラウザー連携など
+  外部公式フォームとのインテグレーションを変更する release は、
+  影響動線について final candidate の実行バイナリと、その版から
+  export・reload した実拡張を使い、実公式ページを提出直前まで
+  正常操作できることを release gate に加える。fixture、CDP の
+  合成ページ、CI、CLI の prepared 表示だけでは代替しない。
+  実提出・最終 Submit は要求せず、全 ticket への実機要求や全
+  release での実提出要求とは区別する。
 
 ### 10.3 完了状態の独立性
 
@@ -997,6 +1005,10 @@ gate の成功と明示承認**であり、人間実機受入の扱い(実施済
   は §11 の merge → tag push → GitHub Release → crates.io
   publish の順で進み、公開物は昇格前には存在しない。したがって
   昇格のゲートにせず、公開工程の完了条件として独立に記録する。
+- §10.2 の公式フォーム実機受入は release gate の一部であり、
+  §10.3 の「実アカウントで実提出し AC を確認する」人間実機受入
+  とは独立した状態として記録する。前者は提出直前までのフォーム
+  準備を対象とし、後者の実提出・公式判定を代替しない。
 - mise の公開バイナリ検証では、隔離した作業場の設定で公開対象の
   明示版を取得し、通常起動と `mise exec` の実行版を記録する。
   `latest` の解決結果は別に記録し、明示版の結果で代用しない。
