@@ -1068,6 +1068,38 @@ test('a source edit during task/language preparation is never overwritten', asyn
     assert.equal(page.langSelect.value, '');
 });
 
+test('a later page-side task selection is never restored over', async () => {
+    // #943 supervisor audit: restoreTaskLang must compare-and-
+    // restore only the values this attempt wrote. A task selection
+    // the page makes after our write is a third value — the failure
+    // path's restore must leave it alone.
+    const page = makePage({ source: '' });
+    let thirdParty = false;
+    page.taskSelect.onEvent = (ev) => {
+        if (
+            ev &&
+            ev.type === 'change' &&
+            !thirdParty &&
+            page.taskSelect.value === 'abc350_a'
+        ) {
+            thirdParty = true;
+            setTimeout(() => {
+                page.taskSelect.value = 'abc350_b';
+                page.taskSelect.dispatchEvent(
+                    new Event('change', { bubbles: true })
+                );
+            }, 0);
+        }
+    };
+    const h = makeHarness({ page });
+    await h.send(pairingMessage(), SUBMIT_SENDER);
+    assert.equal(h.calls.ack[0].result, 'error');
+    // The page's own later selection survives; only the language
+    // value this run wrote is reverted to the original.
+    assert.equal(page.taskSelect.value, 'abc350_b');
+    assert.equal(page.langSelect.value, '');
+});
+
 test('a language change that swaps the source control writes the live element', async () => {
     const page = makePage({ source: '' });
     const liveTextarea = page.document.createElement('textarea');

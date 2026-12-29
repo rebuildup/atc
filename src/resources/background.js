@@ -1888,7 +1888,14 @@ async function atcSubmitHandoffFill(payload) {
     async function restoreTaskLang(st, origTask, origLang) {
         try {
             let cur = st && st.ok ? st : resolveForm();
-            if (cur.taskSelect && cur.taskSelect.value !== origTask) {
+            // Compare-and-restore: only revert a control that still
+            // holds the value this attempt wrote. A third value — a
+            // later page-side selection — is never overwritten.
+            if (
+                cur.taskSelect &&
+                cur.taskSelect.value !== origTask &&
+                cur.taskSelect.value === payload.task
+            ) {
                 cur.taskSelect.value = origTask;
                 cur.taskSelect.dispatchEvent(
                     new Event('change', { bubbles: true })
@@ -1907,7 +1914,11 @@ async function atcSubmitHandoffFill(payload) {
                     new Event('change', { bubbles: true })
                 );
             }
-            if (cur.langSelect && cur.langSelect.value !== origLang) {
+            if (
+                cur.langSelect &&
+                cur.langSelect.value !== origLang &&
+                cur.langSelect.value === payload.language_id
+            ) {
                 cur.langSelect.value = origLang;
                 cur.langSelect.dispatchEvent(
                     new Event('change', { bubbles: true })
