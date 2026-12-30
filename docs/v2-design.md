@@ -45,9 +45,10 @@ atc submit abc081/abc081_b
 一つの atc root では解答形式を一つにする。Rust と Python の同居・自動変換・
 拡張子からの暗黙の選択は行わない。両言語を使う利用者はそれぞれの
 collection を使える。Python root の CPython↔PyPy は同じ .py 解答を
-使う明示設定変更として許容する（config または TUI）。その変更は
-提出言語の指定を新 runtime の既定に戻し、異なる runtime で得た
-過去のテスト根拠を現行の全件 PASS とみなさない。
+使う明示設定変更として許容する。config を手編集する場合は既存の
+language 指定を省略するか新 runtime と整合させ、TUI では runtime と
+language override の解除を一度に保存する。異なる runtime で得た過去の
+テスト根拠を現行の全件 PASS とみなさない。
 異なる解答形式の既存 contest、または既存ソースと選択が矛盾する root
 は書込・実行・送信の前に失敗し、既存内容を保持する。
 
