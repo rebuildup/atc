@@ -210,11 +210,11 @@ fn submit_solution_inner(
 ) -> Result<SubmitOutcome> {
     let confirmed = approval.confirmed;
     let started = Instant::now();
-    crate::workspace::runtime::require_rust(root, "atc submit")?;
+    let runtime = crate::workspace::runtime::resolve(root).map_err(not_sent)?;
     let problem = select_problem(scope, problem).map_err(not_sent)?;
     let config = crate::config::load_config(root);
     let requested = language.unwrap_or(&config.language);
-    atcoder::validate_rust_request(requested).map_err(not_sent)?;
+    atcoder::validate_request(requested, runtime).map_err(not_sent)?;
     let source = preflight::read_source(&problem)?;
     if let Some(confirmed) = confirmed {
         confirmed.check_source(&problem, &source)?;
@@ -337,7 +337,10 @@ fn manual_recovery(
     verified_language: Option<&LanguageOption>,
 ) -> AppError {
     let language = verified_language.map_or_else(
-        || "Rust".to_owned(),
+        || match crate::workspace::package_family(&problem.package) {
+            Some(crate::workspace::runtime::Family::Python) => "Python".to_owned(),
+            _ => "Rust".to_owned(),
+        },
         |language| format!("{} (ID {})", language.name, language.id),
     );
     AppError::usage(format!(

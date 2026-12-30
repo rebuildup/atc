@@ -142,25 +142,6 @@ pub fn resolve(root: &WorkspaceRoot) -> Result<Runtime> {
     }
 }
 
-/// Refuses a command whose execution/submission backend is still
-/// Rust-only. Used by `test`, `test --prepare`, and `submit` until
-/// their Python paths land; workspace commands (`init`, `join`,
-/// `get`) are runtime-agnostic and never call this.
-///
-/// # Errors
-///
-/// [`AppError::usage`] naming the unsupported runtime.
-pub fn require_rust(root: &WorkspaceRoot, command: &str) -> Result<()> {
-    let runtime = resolve(root)?;
-    if runtime.family() != Family::Rust {
-        return Err(AppError::usage(format!(
-            "`{command}` does not support the `{}` runtime",
-            runtime.as_str()
-        )));
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
