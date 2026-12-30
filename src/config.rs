@@ -22,6 +22,10 @@ pub(crate) const DEFAULT_LANGUAGE: &str = "rust";
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    /// Answer runtime (`rust` / `python` / `pypy`); validated
+    /// strictly by [`crate::workspace::runtime::resolve`], which is the only
+    /// path allowed to interpret it (design doc §0.1).
+    pub runtime: String,
     /// Language pattern for `submit` (matched against the submit form).
     pub language: String,
     /// Cargo build profile for `test`: `debug` (dev) or `release`.
@@ -45,6 +49,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            runtime: "rust".to_owned(),
             language: DEFAULT_LANGUAGE.to_owned(),
             build_profile: "debug".to_owned(),
             test_parallelism: 4,

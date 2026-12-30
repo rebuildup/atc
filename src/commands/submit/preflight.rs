@@ -162,6 +162,7 @@ pub(crate) fn prepare_confirmation(
     target: &ProblemRef,
     requested_language: &str,
 ) -> Result<SubmitPlan> {
+    crate::workspace::runtime::require_rust(root, "atc submit")?;
     crate::atcoder::validate_rust_request(requested_language).map_err(not_sent)?;
     let problem = select_problem(scope, Some(&target.key())).map_err(not_sent)?;
     if &problem != target {

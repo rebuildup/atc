@@ -207,31 +207,31 @@ fn adoptable_accepts_empty_skeleton_and_package() {
     let dir = tempfile::tempdir().expect("tempdir");
     let empty = dir.path().join("empty");
     fs::create_dir_all(&empty).expect("mkdir");
-    ensure_adoptable(&empty).expect("empty dir");
+    ensure_adoptable(&empty, crate::workspace::runtime::Family::Rust).expect("empty dir");
 
     // atc skeleton: manifest with [workspace], no problems yet.
     let skeleton = dir.path().join("abc350");
     ensure_package(&skeleton, "abc350").expect("package");
-    ensure_adoptable(&skeleton).expect("skeleton");
+    ensure_adoptable(&skeleton, crate::workspace::runtime::Family::Rust).expect("skeleton");
 
     // Foreign: unrelated files.
     let foreign = dir.path().join("foreign");
     fs::create_dir_all(foreign.join("src")).expect("mkdir src");
     fs::write(foreign.join("Cargo.toml"), "[package]\nname=\"x\"\n").expect("write");
     fs::write(foreign.join("src/main.rs"), "fn main() {}\n").expect("write");
-    assert!(ensure_adoptable(&foreign).is_err());
+    assert!(ensure_adoptable(&foreign, crate::workspace::runtime::Family::Rust).is_err());
 
     // Foreign: manifest without [workspace] (not atc-generated).
     let bare = dir.path().join("bare");
     fs::create_dir_all(&bare).expect("mkdir");
     fs::write(bare.join("Cargo.toml"), "[package]\nname=\"x\"\n").expect("write");
-    assert!(ensure_adoptable(&bare).is_err());
+    assert!(ensure_adoptable(&bare, crate::workspace::runtime::Family::Rust).is_err());
 
     // Foreign: invalid TOML manifest.
     let broken = dir.path().join("broken");
     fs::create_dir_all(&broken).expect("mkdir");
     fs::write(broken.join("Cargo.toml"), "[[[not toml").expect("write");
-    assert!(ensure_adoptable(&broken).is_err());
+    assert!(ensure_adoptable(&broken, crate::workspace::runtime::Family::Rust).is_err());
 }
 
 #[test]
@@ -325,20 +325,20 @@ fn adoptable_rejects_unverified_src_and_cases_trees() {
     let lonely = dir.path().join("lonely");
     fs::create_dir_all(lonely.join("src")).expect("mkdir src");
     fs::write(lonely.join("src/a.rs"), "fn main() {}\n").expect("src");
-    assert!(ensure_adoptable(&lonely).is_err());
+    assert!(ensure_adoptable(&lonely, crate::workspace::runtime::Family::Rust).is_err());
 
     // Same source paired with an *empty* (unrecognized) case dir.
     let unpaired = dir.path().join("unpaired");
     fs::create_dir_all(unpaired.join("src")).expect("mkdir src");
     fs::create_dir_all(unpaired.join("cases/a")).expect("mkdir cases/a");
     fs::write(unpaired.join("src/a.rs"), "fn main() {}\n").expect("src");
-    assert!(ensure_adoptable(&unpaired).is_err());
+    assert!(ensure_adoptable(&unpaired, crate::workspace::runtime::Family::Rust).is_err());
 
     // Non-empty `cases/<label>/` without valid problem.json.
     let foreign_cases = dir.path().join("foreign-cases");
     fs::create_dir_all(foreign_cases.join("cases/a")).expect("mkdir");
     fs::write(foreign_cases.join("cases/a/x.in"), "1\n").expect("case");
-    assert!(ensure_adoptable(&foreign_cases).is_err());
+    assert!(ensure_adoptable(&foreign_cases, crate::workspace::runtime::Family::Rust).is_err());
 
     // A real workspace manifest ([workspace] with members) is a
     // foreign project even with an atc-looking skeleton around it.
@@ -349,14 +349,14 @@ fn adoptable_rejects_unverified_src_and_cases_trees() {
         "[workspace]\nmembers = [\"member\"]\n",
     )
     .expect("manifest");
-    assert!(ensure_adoptable(&workspace).is_err());
+    assert!(ensure_adoptable(&workspace, crate::workspace::runtime::Family::Rust).is_err());
 
     // A virtual manifest ([workspace] only, no [package]) cannot
     // host `[[bin]]` targets — refused.
     let virtual_ws = dir.path().join("virtual");
     fs::create_dir_all(&virtual_ws).expect("mkdir");
     fs::write(virtual_ws.join("Cargo.toml"), "[workspace]\n").expect("manifest");
-    assert!(ensure_adoptable(&virtual_ws).is_err());
+    assert!(ensure_adoptable(&virtual_ws, crate::workspace::runtime::Family::Rust).is_err());
 }
 
 #[test]
@@ -384,7 +384,8 @@ fn adoptable_accepts_verified_manual_migration() {
     // manifest plus a problem would shortcut via
     // `is_contest_package`). The verified `src/a.rs` ↔
     // `cases/a/problem.json` pair is the only content allowed.
-    ensure_adoptable(&pkg).expect("verified migration is adoptable");
+    ensure_adoptable(&pkg, crate::workspace::runtime::Family::Rust)
+        .expect("verified migration is adoptable");
 }
 
 /// Writes a manifest with a single `[[bin]]` and returns the dir.

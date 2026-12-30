@@ -210,6 +210,7 @@ fn submit_solution_inner(
 ) -> Result<SubmitOutcome> {
     let confirmed = approval.confirmed;
     let started = Instant::now();
+    crate::workspace::runtime::require_rust(root, "atc submit")?;
     let problem = select_problem(scope, problem).map_err(not_sent)?;
     let config = crate::config::load_config(root);
     let requested = language.unwrap_or(&config.language);

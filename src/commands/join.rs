@@ -16,6 +16,7 @@ mod commit;
 mod target;
 #[cfg(test)]
 mod tests;
+mod validate;
 
 /// One problem materialized by [`join_target`].
 #[derive(Debug)]
@@ -54,6 +55,8 @@ pub fn run(target: &str, json: bool) -> Result<()> {
     })?;
     spinner.finish();
 
+    let runtime = crate::workspace::runtime::resolve(&root)?;
+    let ext = runtime.family().extension();
     let results: Vec<Value> = joined
         .iter()
         .map(|j| {
@@ -75,7 +78,7 @@ pub fn run(target: &str, json: bool) -> Result<()> {
             if j.scaffold {
                 let source = commit::contest_dir_for(&root, &j.contest)
                     .join("src")
-                    .join(format!("{}.rs", j.label));
+                    .join(format!("{}.{ext}", j.label));
                 let path = cwd
                     .as_ref()
                     .and_then(|dir| source.strip_prefix(dir).ok())
@@ -164,6 +167,13 @@ fn join_target_inner(
     if !root.config_file().exists() {
         let _ = crate::config::save_config(root, &crate::config::Config::default());
     }
+    let runtime = crate::workspace::runtime::resolve(root)?;
+    // Fail fast on a mixed or foreign source family before any
+    // network fetch: `list_all_problems` enforces the one-family
+    // rule and validates every existing problem identity (design
+    // doc §0.1). The locked commit re-checks under the workspace
+    // lock regardless.
+    crate::workspace::list_all_problems(root)?;
     let client = Client::new(root.clone());
     let parsed = parse_target(target)?;
 
@@ -226,7 +236,11 @@ fn join_target_inner(
                 }
             }
         };
-    let contest_env = if pending.needs_new_package(root) {
+    // Only the Rust backend needs the verified official toolchain;
+    // Python/PyPy packages are Cargo-free (design doc §0.2).
+    let contest_env = if pending.needs_new_package(root)
+        && runtime.family() == crate::workspace::runtime::Family::Rust
+    {
         phase("checking official Rust environment");
         Some(crate::rust_env::for_join(root, pending.contest(), note)?)
     } else {

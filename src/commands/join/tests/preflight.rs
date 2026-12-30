@@ -81,7 +81,11 @@ fn ensure_package_still_produces_adoptable_project() {
         dir: contest_dir,
         name: "abc351".to_owned(),
     };
-    crate::workspace::manifest::ensure_adoptable(&project.dir).expect("adoptable");
+    crate::workspace::manifest::ensure_adoptable(
+        &project.dir,
+        crate::workspace::runtime::Family::Rust,
+    )
+    .expect("adoptable");
 }
 
 #[test]

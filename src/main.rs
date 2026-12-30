@@ -38,7 +38,7 @@ fn main() {
         return;
     };
     let result = match command {
-        Command::Init { dir } => commands::init::run(dir, json),
+        Command::Init { dir, language } => commands::init::run(dir, language, json),
         Command::Doctor {
             sync_rust,
             rust_language_list,

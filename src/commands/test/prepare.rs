@@ -93,6 +93,7 @@ pub(crate) fn prepare(
     dependencies_only: bool,
     mut announce: impl FnMut(&str, &str),
 ) -> Result<Prepared> {
+    crate::workspace::runtime::require_rust(&scope.root, "atc test --prepare")?;
     let started = Instant::now();
     let config = load_config(&scope.root);
     let profile = cargo_profile(&config.build_profile);

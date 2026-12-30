@@ -253,16 +253,16 @@ help を表示する。
 
 | コマンド | 役割 | 主な出力/次の一手 |
 | --- | --- | --- |
-| `atc init [dir]` | collection/contest の atc 状態初期化 | `.atc/`(config/credentials/activities/results/cache/locks)のみ生成。`Cargo.toml`・`src/`・`cases/` は作らない。祖先に `.atc/` があれば拒否。次は `atc join` と案内 |
+| `atc init [dir] [--language rust\|python\|pypy]` | collection/contest の atc 状態初期化 | `.atc/`(config/credentials/activities/results/cache/locks)と runtime の解答テンプレート(`template.rs`/`template.py`)のみ生成。`Cargo.toml`・`src/`・`cases/` は作らない。`--language` は runtime を保存し、保存済み runtime と矛盾する再指定は拒否(§0.1)。祖先に `.atc/` があれば拒否。次は `atc join` と案内 |
 | `atc doctor` | 環境診断 | 実行中バイナリのフルパスと PATH 上の解決結果、同名 `atc*` 実行ファイルの競合(PATHEXT sibling を含む)、ブラウザ検出、`.atc/` 書込可否、拡張状態、競技用 Rust/Cargo の要求版・実測版を一覧 |
 | `atc login [--show-pairing-url]` | AtCoder ログイン | ブラウザーを開いて操作を待つ。手動ペアリング URL は明示オプション時のみ表示し、活動記録には保存しない。完了時はアカウント名を表示 |
 | `atc extension` | 拡張 export | 同梱 MV3 拡張を `.atc/browser-extension/` へ書き出しパスを表示。login・ネットワーク不要。`atc login` と同一の export 処理。`--json` は `{path, files}` |
 | `atc logout` | 資格情報破棄 | 削除した credential の種別のみ表示 |
 | `atc join <target>` | 問題準備 | target はコンテスト ID(`abc350`)・問題参照(`abc350_a`)・task URL・問題 URL。collection cwd で実行し `<root>/<contest>/` の独立パッケージを生成/更新(§5)。コンテスト指定で配下全問題を一括準備。終了済みコンテストは `/register` POST を投げず practice として扱う(§5)。次は `atc test` と案内 |
-| `atc get [problem]` | 再取得 | `cases/` サンプルと `problem.json` 制約の更新。`src/<label>.rs`・ユーザーケースは保持。差分があれば変更ファイル一覧 |
+| `atc get [problem]` | 再取得 | `cases/` サンプルと `problem.json` 制約の更新。`src/<label>.<ext>`・ユーザーケースは保持。差分があれば変更ファイル一覧 |
 | `atc test [problem] [--case N] [--timeout SEC] [--verbose\|--list]` | ローカルテスト | ファイル名つきの判定一覧と全失敗の入力・期待出力・stdout・stderr・再実行コマンド。単独ケースまたは `--verbose` は成功分も表示し、`--list` は実行・結果更新なしで入出力を表示。contest project 内で `cargo build --bin <label>`。既定 timeout 30 秒 |
 | `atc test [problem] --prepare [--dependencies-only]` | 競技前のビルド準備 | 選択した 1 問題をテストと同じ Cargo 設定でビルド。依存のみを指定した collection では選択済み Rust 環境から生成した一時パッケージをビルド。問題指定時とコンテスト内では `cargo fetch` を実行 |
-| `atc submit [problem] [--language PATTERN]` | 提出と結果確認 | `src/<label>.rs` を提出 → Turnstile が必要ならブラウザー handoff で公式フォームを準備(未送信) → 判定結果(AC/WA/…と実行時間)と結果ページ URL を表示。`--language` 省略時は `.atc/config.json` の `language`、既定 `rust` |
+| `atc submit [problem] [--language PATTERN]` | 提出と結果確認 | `src/<label>.<ext>` を提出 → Turnstile が必要ならブラウザー handoff で公式フォームを準備(未送信) → 判定結果(AC/WA/…と実行時間)と結果ページ URL を表示。`--language` 省略時は `.atc/config.json` の `language`、既定は runtime 由来(§0.4) |
 
 - `atc submit` の提出 ID 特定契約(#768): baseline 取得 → POST →
   新規行の特定を `(contest, task)` 単位の OS advisory lock
@@ -305,11 +305,16 @@ help を表示する。
 
 ユーザーの競プロ作業は **collection root**(任意のユーザー所有
 ディレクトリ)と、その配下の **contest project**(1 コンテスト =
-1 独立 Rust パッケージ)で構成する。collection 自体に
+1 独立パッケージ)で構成する。パッケージのソース形式は atc root の
+runtime(§0.1)が一意に決める: Rust は独立 Cargo パッケージ、
+Python/PyPy は Cargo ファイルを持たない `.py` パッケージで、
+`src/`+`cases/` の構造は共通する(§0.2)。collection 自体に
 `Cargo.toml`・Cargo workspace・`src/`・`cases/` を要求も生成もしない。
 旧「全コンテストを 1 パッケージに集約する single-package
 ワークスペース」は廃止した(#774。旧レイアウトの併存・読み込み・
-移行コードは存在しない)。
+移行コードは存在しない)。以下のツリーと §5.1 の契約は Rust
+パッケージの形を示す;Python/PyPy では `Cargo.toml`・`Cargo.lock`・
+`.cargo` を生成せず、解答ソースは `src/<label>.py` となる。
 
 ```text
 atcoder/                    # user-owned collection root

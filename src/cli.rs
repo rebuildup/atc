@@ -23,6 +23,11 @@ pub enum Command {
     Init {
         /// Target directory (default: current directory).
         dir: Option<PathBuf>,
+        /// Answer runtime for the workspace: `rust` (default),
+        /// `python` (`CPython`), or `pypy`. Re-initializing with a
+        /// different runtime than the stored one is refused.
+        #[arg(long, value_parser = ["rust", "python", "pypy"])]
+        language: Option<String>,
     },
     /// Diagnose the environment: binary path, PATH conflicts, tools,
     /// browser, project state.

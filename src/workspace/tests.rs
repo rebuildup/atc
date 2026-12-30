@@ -75,7 +75,7 @@ fn normalize_label_folds_and_trims() {
 fn init_creates_only_atc_dir() {
     let dir = tempfile::tempdir().expect("tempdir");
     let target = dir.path().join("collection");
-    let outcome = init_project(&target).expect("init");
+    let outcome = init_project(&target, crate::workspace::runtime::Runtime::Rust).expect("init");
     assert!(outcome.created);
     assert!(target.join(".atc/.gitignore").is_file());
     assert!(target.join(".atc/rust.toml").is_file());
@@ -86,7 +86,11 @@ fn init_creates_only_atc_dir() {
     assert!(!target.join("Cargo.toml").exists());
     assert!(!target.join("src").exists());
     // Idempotent.
-    assert!(!init_project(&target).expect("re-init").created);
+    assert!(
+        !init_project(&target, crate::workspace::runtime::Runtime::Rust)
+            .expect("re-init")
+            .created
+    );
 }
 
 #[test]
@@ -99,7 +103,7 @@ fn init_backfills_missing_template_and_preserves_preexisting_file() {
     let rust_settings = "snapshot = 'bundled'\n";
     fs::write(&path, custom).expect("preexisting template");
     fs::write(atc_dir.join("rust.toml"), rust_settings).expect("preexisting Rust settings");
-    let outcome = init_project(dir.path()).expect("init");
+    let outcome = init_project(dir.path(), crate::workspace::runtime::Runtime::Rust).expect("init");
     assert!(!outcome.created);
     assert_eq!(fs::read(&path).expect("custom template"), custom.as_bytes());
     assert_eq!(
@@ -113,7 +117,11 @@ fn init_backfills_missing_template_and_preserves_preexisting_file() {
     );
 
     fs::remove_file(&path).expect("simulate older workspace");
-    assert!(!init_project(dir.path()).expect("re-init").created);
+    assert!(
+        !init_project(dir.path(), crate::workspace::runtime::Runtime::Rust)
+            .expect("re-init")
+            .created
+    );
     assert_eq!(
         fs::read(path).expect("default template"),
         template::DEFAULT.as_bytes()
@@ -124,9 +132,10 @@ fn init_backfills_missing_template_and_preserves_preexisting_file() {
 fn init_rejects_inside_existing_workspace() {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path().join("collection");
-    init_project(&root).expect("init");
+    init_project(&root, crate::workspace::runtime::Runtime::Rust).expect("init");
     let nested = root.join("abc350");
-    let err = init_project(&nested).expect_err("must reject");
+    let err =
+        init_project(&nested, crate::workspace::runtime::Runtime::Rust).expect_err("must reject");
     assert!(err.to_string().contains("existing atc workspace"));
 }
 
