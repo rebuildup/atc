@@ -54,20 +54,31 @@ fn hash_file(hash: &mut Context, path: &Path) -> Result<(Vec<u8>, SystemTime)> {
     Ok((bytes, after))
 }
 
-fn snapshot(problem: &ProblemRef, expected_source: Option<&str>) -> Result<Snapshot> {
+fn snapshot_with_env(
+    problem: &ProblemRef,
+    expected_source: Option<&str>,
+    env: Option<&str>,
+) -> Result<Snapshot> {
     problem.verify_files()?;
     let pairs = collect_cases(problem, None)?;
-    snapshot_pairs(problem, expected_source, &pairs)
+    snapshot_pairs(problem, expected_source, &pairs, env)
 }
 
+/// `env` is the Python interpreter identity (design doc §0.4); `None`
+/// for Rust keeps the pre-v3.5.0 fingerprint format so existing
+/// results stay valid.
 fn snapshot_pairs(
     problem: &ProblemRef,
     expected_source: Option<&str>,
     pairs: &[CasePair],
+    env: Option<&str>,
 ) -> Result<Snapshot> {
     let mut hash = Context::new(&SHA256);
     hash_part(&mut hash, b"atc test inputs v1");
     hash_part(&mut hash, problem.key().as_bytes());
+    if let Some(env) = env {
+        hash_part(&mut hash, env.as_bytes());
+    }
     let (source, modified) = hash_file(&mut hash, &problem.source_path())?;
     if expected_source.is_some_and(|expected| expected.as_bytes() != source) {
         return Err(AppError::usage(
@@ -99,19 +110,21 @@ pub(crate) struct TestAttempt {
     before: Option<Snapshot>,
     started_at_ms: u64,
     only_case: Option<usize>,
+    pub(super) env: Option<String>,
 }
 
 impl TestAttempt {
     #[cfg(test)]
     pub(crate) fn begin(problem: &ProblemRef, only_case: Option<usize>) -> Self {
         let pairs = collect_cases(problem, only_case).unwrap_or_default();
-        Self::begin_cases(problem, only_case, &pairs)
+        Self::begin_cases(problem, only_case, &pairs, None)
     }
 
     pub(crate) fn begin_cases(
         problem: &ProblemRef,
         only_case: Option<usize>,
         pairs: &[CasePair],
+        env: Option<String>,
     ) -> Self {
         let started_at_ms = crate::activity::now_ms();
         Self {
@@ -119,13 +132,14 @@ impl TestAttempt {
             before: if only_case.is_none() {
                 problem
                     .verify_files()
-                    .and_then(|()| snapshot_pairs(problem, None, pairs))
+                    .and_then(|()| snapshot_pairs(problem, None, pairs, env.as_deref()))
                     .ok()
             } else {
-                snapshot(problem, None).ok()
+                snapshot_with_env(problem, None, env.as_deref()).ok()
             },
             started_at_ms,
             only_case,
+            env,
         }
     }
 
@@ -138,7 +152,7 @@ impl TestAttempt {
         if previous.is_some_and(|prior| prior.started_at_ms > self.started_at_ms) {
             return None;
         }
-        let after = snapshot(&self.problem, None).ok();
+        let after = snapshot_with_env(&self.problem, None, self.env.as_deref()).ok();
         let changed = self.before.is_some() && self.before != after;
         let stable = after.filter(|after| {
             self.before.as_ref() == Some(after)
@@ -245,6 +259,18 @@ impl TestStatus {
     }
 }
 
+/// Interpreter identity bound into Python test fingerprints
+/// (design doc §0.4); `None` for Rust-family problems.
+pub(crate) fn env_identity(project: &WorkspaceRoot, problem: &ProblemRef) -> Option<String> {
+    if crate::workspace::package_family(&problem.package)
+        != Some(crate::workspace::runtime::Family::Python)
+    {
+        return None;
+    }
+    let runtime = crate::workspace::runtime::resolve(project).ok()?;
+    crate::workspace::python::fingerprint(project, runtime)
+}
+
 pub(crate) fn submission_test_status(
     project: &WorkspaceRoot,
     problem: &ProblemRef,
@@ -256,16 +282,23 @@ pub(crate) fn submission_test_status(
     else {
         return TestStatus::Unverified;
     };
-    result.status(problem, Some(source))
+    result.status(project, problem, Some(source))
 }
 
 impl TestResultFile {
-    pub(crate) fn status(&self, problem: &ProblemRef, source: Option<&str>) -> TestStatus {
+    pub(crate) fn status(
+        &self,
+        project: &WorkspaceRoot,
+        problem: &ProblemRef,
+        source: Option<&str>,
+    ) -> TestStatus {
         let Some(provenance) = &self.provenance else {
             return TestStatus::Unverified;
         };
+        let env = env_identity(project, problem);
         if let Some(fingerprint) = &provenance.fingerprint
-            && !snapshot(problem, source).is_ok_and(|input| &input.fingerprint == fingerprint)
+            && !snapshot_with_env(problem, source, env.as_deref())
+                .is_ok_and(|input| &input.fingerprint == fingerprint)
         {
             return TestStatus::Stale;
         }

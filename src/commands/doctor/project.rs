@@ -58,23 +58,39 @@ fn contest_checks(project: &WorkspaceRoot) -> Check {
             "no contest packages yet; run `atc join <contest>`".to_owned(),
         );
     }
-    let missing: Vec<String> = contests
+    // Python/PyPy packages are Cargo-free by contract (design doc
+    // §0.2); their marker is the `cases/` tree `list_contests`
+    // already required, so only an unexpected manifest is a problem.
+    let python = crate::workspace::runtime::resolve(project)
+        .is_ok_and(|r| r.family() == crate::workspace::runtime::Family::Python);
+    let bad: Vec<String> = contests
         .iter()
-        .filter(|c| !c.manifest().is_file())
+        .filter(|c| {
+            if python {
+                c.manifest().is_file()
+            } else {
+                !c.manifest().is_file()
+            }
+        })
         .map(|c| c.name.clone())
         .collect();
-    if missing.is_empty() {
+    if bad.is_empty() {
         Check::ok(
             "workspace",
             format!("{} contest package(s)", contests.len()),
         )
-    } else {
+    } else if python {
         Check::warn(
             "workspace",
             format!(
-                "contest package(s) missing Cargo.toml: {}",
-                missing.join(", ")
+                "contest package(s) unexpectedly contain Cargo.toml: {}",
+                bad.join(", ")
             ),
+        )
+    } else {
+        Check::warn(
+            "workspace",
+            format!("contest package(s) missing Cargo.toml: {}", bad.join(", ")),
         )
     }
 }

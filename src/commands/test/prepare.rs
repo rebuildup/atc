@@ -93,8 +93,19 @@ pub(crate) fn prepare(
     dependencies_only: bool,
     mut announce: impl FnMut(&str, &str),
 ) -> Result<Prepared> {
-    crate::workspace::runtime::require_rust(&scope.root, "atc test --prepare")?;
     let started = Instant::now();
+    let runtime = crate::workspace::runtime::resolve(&scope.root)?;
+    if runtime.family() == crate::workspace::runtime::Family::Python {
+        return prepare_python(
+            &scope.root,
+            scope,
+            selector,
+            dependencies_only,
+            runtime,
+            started,
+            announce,
+        );
+    }
     let config = load_config(&scope.root);
     let profile = cargo_profile(&config.build_profile);
     if !dependencies_only {
@@ -139,6 +150,55 @@ pub(crate) fn prepare(
         "atc test <problem> --prepare",
     );
     fetch(&dir, dir.display().to_string(), false, started, None)
+}
+
+/// Python `--prepare`: a syntax check of the selected source only —
+/// the solution body never runs, no `__pycache__` is written, and
+/// `--dependencies-only` is explicitly out of scope (design doc §0.3).
+fn prepare_python(
+    root: &crate::state::WorkspaceRoot,
+    scope: &Scope,
+    selector: Option<&str>,
+    dependencies_only: bool,
+    runtime: crate::workspace::runtime::Runtime,
+    started: Instant,
+    mut announce: impl FnMut(&str, &str),
+) -> Result<Prepared> {
+    if dependencies_only {
+        return Err(AppError::usage(
+            "`--dependencies-only` does not apply to the `python` runtime",
+        ));
+    }
+    let problem = select_problem(scope, selector)?;
+    problem.verify_files()?;
+    let source = problem.source_path();
+    if !source.is_file() {
+        return Err(AppError::usage(format!(
+            "no solution file {} (statement-only problem?)",
+            source.display()
+        )));
+    }
+    announce(
+        &format!("Syntax check {}", problem.key()),
+        "atc test <problem>",
+    );
+    let interpreter = crate::workspace::python::resolve(root, runtime)?;
+    crate::workspace::python::syntax_check(&interpreter, &source, &problem.package).map_err(
+        |detail| {
+            AppError::env(format!(
+                "{}: python syntax check failed\n{detail}",
+                problem.display()
+            ))
+        },
+    )?;
+    Ok(Prepared {
+        target: problem.display(),
+        profile: Some(runtime.as_str().to_owned()),
+        dependencies_only,
+        elapsed_ms: millis(started.elapsed()),
+        artifacts: None,
+        note: Some("syntax check only; solution was not executed".to_owned()),
+    })
 }
 
 fn prepare_collection(

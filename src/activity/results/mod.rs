@@ -20,7 +20,7 @@ use crate::workspace::ProblemRef;
 
 mod provenance;
 use provenance::TestProvenance;
-pub(crate) use provenance::{TestAttempt, TestStatus, submission_test_status};
+pub(crate) use provenance::{TestAttempt, TestStatus, env_identity, submission_test_status};
 
 /// Submission history kept per problem.
 const SUBMIT_CAP: usize = 10;

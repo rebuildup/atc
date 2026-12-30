@@ -11,26 +11,33 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-use crate::error::{AppError, Result, io};
+use crate::error::{AppError, Result};
 use crate::state::WorkspaceRoot;
 use crate::workspace::ProblemRef;
 
 use super::SkippedTarget;
-use super::build::{BuiltBin, DependencyArtifacts, build_problem};
+use super::build::{BuiltBin, DependencyArtifacts};
+use super::launch::{Launch, case_jobs, prepare_launch};
 use super::run::{CaseTiming, run_case};
 use super::{cases, report};
 
 pub(crate) use super::diff::diff;
 pub(crate) use super::report::CaseReport;
 
-/// One sample-case job: which binary, which input/expected pair.
+/// One sample-case job: which program, which input/expected pair.
 pub(crate) struct CaseJob {
     /// The problem under test.
     pub problem: ProblemRef,
     /// 1-based case index.
     pub case: usize,
-    /// Built solution binary.
+    /// Program to execute: the built binary for Rust, the resolved
+    /// interpreter for Python/PyPy.
     pub exe: PathBuf,
+    /// Arguments after the program (`-X int_max_str_digits=0` and
+    /// the script path for Python; empty for Rust).
+    pub args: Vec<std::ffi::OsString>,
+    /// Working directory override (contest package dir for Python).
+    pub cwd: Option<PathBuf>,
     /// `.in` file.
     pub input: PathBuf,
     /// Expected output captured before execution.
@@ -159,6 +166,8 @@ pub(super) fn execute(
     let phase = progress.phase;
     let multi = targets.len() > 1;
     let (case_sets, skipped) = cases::collect_all_cases(&targets, only_case, multi, phase)?;
+    let ws_runtime = crate::workspace::runtime::resolve(root)?;
+    let mut interpreter = None;
     let mut reports = Vec::new();
     let mut dependencies = Vec::new();
     let mut build_time = Duration::ZERO;
@@ -167,17 +176,30 @@ pub(super) fn execute(
 
     for (problem, cases) in case_sets {
         (progress.started_target)(&problem, &cases);
-        phase(&format!("building {}", problem.display()));
+        let python = crate::workspace::package_family(&problem.package)
+            == Some(crate::workspace::runtime::Family::Python);
+        phase(&format!(
+            "{} {}",
+            if python { "checking" } else { "building" },
+            problem.display()
+        ));
         let build_started = Instant::now();
-        let build = build_problem(root, &problem, profile);
+        let launch = prepare_launch(
+            root,
+            &problem,
+            profile,
+            ws_runtime,
+            python,
+            &mut interpreter,
+        );
         build_time += build_started.elapsed();
-        let mut result = match build {
-            Ok(BuiltBin {
+        let mut result = match launch {
+            Ok(Launch::Rust(BuiltBin {
                 executable,
                 lock: _lock,
                 dependencies: artifacts,
                 preparation_note,
-            }) => {
+            })) => {
                 if let Some(note) = &preparation_note {
                     (progress.note)(&format!("warning: {}: {note}", problem.display()));
                 }
@@ -186,20 +208,14 @@ pub(super) fn execute(
                     artifacts,
                     preparation_note,
                 });
-                let jobs = cases
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, (input, expected))| {
-                        Ok(CaseJob {
-                            problem: problem.clone(),
-                            case: only_case.unwrap_or(index + 1),
-                            exe: executable.clone(),
-                            input,
-                            expected: fs::read_to_string(&expected)
-                                .map_err(|e| io(&expected, e))?,
-                        })
-                    })
-                    .collect::<Result<Vec<_>>>()?;
+                let jobs = case_jobs(&problem, cases, only_case, executable, Vec::new(), None)?;
+                let run_started = Instant::now();
+                let result = run_cases(jobs, timeout, workers, phase, &first_verdict)?;
+                run_time += run_started.elapsed();
+                result
+            }
+            Ok(Launch::Python { program, args, cwd }) => {
+                let jobs = case_jobs(&problem, cases, only_case, program, args, Some(cwd))?;
                 let run_started = Instant::now();
                 let result = run_cases(jobs, timeout, workers, phase, &first_verdict)?;
                 run_time += run_started.elapsed();
@@ -325,7 +341,7 @@ fn run_cases(
 }
 
 fn evaluate_case(job: CaseJob, timeout: Duration) -> Result<CaseReport> {
-    let run = run_case(&job.exe, &job.input, timeout)?;
+    let run = run_case(&job.exe, &job.args, job.cwd.as_deref(), &job.input, timeout)?;
     let verdict = verdict_of(&run, &job.expected, &run.stdout);
     Ok(CaseReport {
         cmd: report::rerun(&job.problem, job.case),

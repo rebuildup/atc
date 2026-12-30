@@ -4,6 +4,7 @@ pub(crate) mod build;
 pub(crate) mod cases;
 pub(crate) mod diff;
 pub(crate) mod engine;
+mod launch;
 mod preparation_cache;
 pub(crate) mod prepare;
 pub(crate) mod report;
@@ -175,7 +176,6 @@ fn run_tests_inner(
     started: Instant,
     events: &TestEvents<'_>,
 ) -> Result<TestReport> {
-    crate::workspace::runtime::require_rust(root, "atc test")?;
     let (targets, mut skipped) = select_targets(scope, problem, events.phase)?;
     if targets.is_empty() {
         return Err(AppError::usage(if select_problems(scope, None).is_err() {
@@ -208,7 +208,10 @@ fn run_tests_inner(
             original_timeout: timeout,
             started_target: &|problem, pairs| {
                 active.replace(Some(crate::activity::results::TestAttempt::begin_cases(
-                    problem, case, pairs,
+                    problem,
+                    case,
+                    pairs,
+                    crate::activity::results::env_identity(root, problem),
                 )));
             },
             finished_target: &|cases| {
@@ -296,7 +299,11 @@ fn untestable_reason(problem: &ProblemRef) -> Option<String> {
         return Some("linked file in problem package".to_owned());
     }
     if !problem.source_path().is_file() {
-        return Some(format!("missing src/{}.rs", problem.label));
+        return Some(format!(
+            "missing src/{}{}",
+            problem.label,
+            problem.source_suffix()
+        ));
     }
     let has_inputs = fs::read_dir(problem.cases_dir()).is_ok_and(|entries| {
         entries.flatten().any(|e| {
