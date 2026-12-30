@@ -4,6 +4,7 @@
 //! Split from `engine.rs` for the 500-line cap; the verdict logic
 //! stays there.
 
+use std::ffi::OsString;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::Path;
@@ -80,7 +81,9 @@ impl Drain {
     }
 }
 
-/// Runs `exe` once with `input` on stdin under `timeout`.
+/// Runs `program` with `args` once with `input` on stdin under
+/// `timeout`; `cwd` overrides the working directory (contest cwd for
+/// interpreted solutions).
 ///
 /// stdin is fed on a helper thread (#674) and stdout/stderr drain
 /// concurrently (#687): a solution that stops reading stdin or
@@ -92,18 +95,29 @@ impl Drain {
 /// # Errors
 ///
 /// Spawn/read/wait I/O failures.
-pub(super) fn run_case(exe: &Path, input: &Path, timeout: Duration) -> Result<CaseRun> {
+pub(super) fn run_case(
+    program: &Path,
+    args: &[OsString],
+    cwd: Option<&Path>,
+    input: &Path,
+    timeout: Duration,
+) -> Result<CaseRun> {
     let started = Instant::now();
     let data = fs::read(input).map_err(|e| io(input, e))?;
     let input_digest = ring::digest::digest(&ring::digest::SHA256, &data);
     let input = String::from_utf8_lossy(&data).into_owned();
     let input_read = Instant::now();
-    let mut child: Child = Command::new(exe)
+    let mut command = Command::new(program);
+    command.args(args);
+    if let Some(dir) = cwd {
+        command.current_dir(dir);
+    }
+    let mut child: Child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| AppError::env(format!("cannot run {}: {e}", exe.display())))?;
+        .map_err(|e| AppError::env(format!("cannot run {}: {e}", program.display())))?;
     let spawned = Instant::now();
     if let Some(mut stdin) = child.stdin.take() {
         std::thread::spawn(move || {
@@ -117,7 +131,7 @@ pub(super) fn run_case(exe: &Path, input: &Path, timeout: Duration) -> Result<Ca
         .map(|pipe| Drain::spawn(pipe, done.clone()));
     let stderr = child.stderr.take().map(|pipe| Drain::spawn(pipe, done));
     let (timed_out, exit_status) = wait_for_case(&mut child, &drained, timeout)
-        .map_err(|e| AppError::env(format!("cannot wait for {}: {e}", exe.display())))?;
+        .map_err(|e| AppError::env(format!("cannot wait for {}: {e}", program.display())))?;
     let exited = Instant::now();
     // All drain senders dropping means both readers finished. If a
     // descendant still holds a pipe, keep the bytes collected so far.
@@ -191,9 +205,15 @@ mod tests {
     /// `run_case` with a bounded retry for ETXTBSY (os error 26): on
     /// Linux a script exec'd immediately after `fs::write` can race
     /// the file close — observed on WSL/DrvFs under parallel tests.
-    fn run_case_retry(exe: &Path, input: &Path, timeout: Duration) -> Result<CaseRun> {
+    fn run_case_retry(
+        exe: &Path,
+        args: &[OsString],
+        cwd: Option<&Path>,
+        input: &Path,
+        timeout: Duration,
+    ) -> Result<CaseRun> {
         for attempt in 0..5 {
-            match run_case(exe, input, timeout) {
+            match run_case(exe, args, cwd, input, timeout) {
                 Err(err) if attempt < 4 && err.to_string().contains("os error 26") => {
                     std::thread::sleep(Duration::from_millis(100));
                 }
@@ -215,7 +235,8 @@ mod tests {
         fs::write(&input, vec![b'x'; 1 << 20]).expect("write input");
 
         let started = Instant::now();
-        let run = run_case_retry(&script, &input, Duration::from_secs(1)).expect("run_case");
+        let run =
+            run_case_retry(&script, &[], None, &input, Duration::from_secs(1)).expect("run_case");
         assert!(run.timed_out, "expected timeout verdict");
         assert!(
             started.elapsed() < Duration::from_secs(15),
@@ -241,7 +262,8 @@ mod tests {
         let input = dir.path().join("in.txt");
         fs::write(&input, "1\n").expect("write input");
 
-        let run = run_case_retry(&script, &input, Duration::from_secs(30)).expect("run_case");
+        let run =
+            run_case_retry(&script, &[], None, &input, Duration::from_secs(30)).expect("run_case");
         assert!(!run.timed_out, "large output caused a false TLE");
         assert_eq!(run.exit_code, Some(0));
         assert!(run.stdout.len() > 500_000, "stdout was truncated");
@@ -262,7 +284,8 @@ mod tests {
         fs::write(&input, "1\n").expect("write input");
 
         let started = Instant::now();
-        let run = run_case_retry(&script, &input, Duration::from_secs(30)).expect("run_case");
+        let run =
+            run_case_retry(&script, &[], None, &input, Duration::from_secs(30)).expect("run_case");
         assert!(
             started.elapsed() < Duration::from_secs(20),
             "run_case hung on grandchild-held pipe: {:?}",

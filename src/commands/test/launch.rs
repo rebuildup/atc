@@ -1,0 +1,98 @@
+//! Per-problem launch preparation for [`super::engine`]: the Rust
+//! Cargo build or the Python/PyPy interpreter + syntax check.
+//! Split from `engine.rs` for the 500-line cap.
+
+use std::fs;
+use std::path::PathBuf;
+
+use crate::error::{AppError, Result, io};
+use crate::state::WorkspaceRoot;
+use crate::workspace::ProblemRef;
+
+use super::build::{BuiltBin, build_problem};
+use super::engine::CaseJob;
+
+/// How one problem's cases are launched: a built Rust binary or a
+/// verified Python/PyPy interpreter plus script (design doc §0.3).
+pub(super) enum Launch {
+    /// Cargo-built `[[bin]]` executable.
+    Rust(BuiltBin),
+    /// Interpreter program, `-X int_max_str_digits=0` + script args,
+    /// and the contest cwd.
+    Python {
+        /// Resolved interpreter executable.
+        program: PathBuf,
+        /// `case_args` output for the problem's source.
+        args: Vec<std::ffi::OsString>,
+        /// Contest package directory.
+        cwd: PathBuf,
+    },
+}
+
+/// Prepares `problem` for its case runs: Rust goes through the Cargo
+/// build; Python verifies the source syntax once per problem with
+/// the shared interpreter (resolved lazily on first use) and never
+/// executes the solution body.
+pub(super) fn prepare_launch(
+    root: &WorkspaceRoot,
+    problem: &ProblemRef,
+    profile: &str,
+    runtime: crate::workspace::runtime::Runtime,
+    python: bool,
+    interpreter: &mut Option<crate::workspace::python::Interpreter>,
+) -> Result<Launch> {
+    if !python {
+        return build_problem(root, problem, profile).map(Launch::Rust);
+    }
+    problem.verify_files()?;
+    let source = problem.source_path();
+    if !source.is_file() {
+        return Err(AppError::usage(format!(
+            "no solution file {} (statement-only problem?)",
+            source.display()
+        )));
+    }
+    if interpreter.is_none() {
+        *interpreter = Some(crate::workspace::python::resolve(root, runtime)?);
+    }
+    let interp = interpreter.as_ref().expect("interpreter resolved above");
+    crate::workspace::python::syntax_check(interp, &source, &problem.package).map_err(
+        |detail| {
+            AppError::env(format!(
+                "{}: python syntax check failed\n{detail}",
+                problem.display()
+            ))
+        },
+    )?;
+    Ok(Launch::Python {
+        program: interp.program.clone(),
+        args: crate::workspace::python::case_args(&source),
+        cwd: problem.package.clone(),
+    })
+}
+
+/// Builds the per-case jobs for one prepared problem.
+pub(super) fn case_jobs(
+    problem: &ProblemRef,
+    cases: Vec<(PathBuf, PathBuf)>,
+    only_case: Option<usize>,
+    exe: PathBuf,
+    args: Vec<std::ffi::OsString>,
+    cwd: Option<PathBuf>,
+) -> Result<Vec<CaseJob>> {
+    cases
+        .into_iter()
+        .enumerate()
+        .map(|(index, (input, expected))| {
+            Ok(CaseJob {
+                problem: problem.clone(),
+                case: only_case.unwrap_or(index + 1),
+                exe: exe.clone(),
+                args: args.clone(),
+                cwd: cwd.clone(),
+                input,
+                expected: fs::read_to_string(&expected).map_err(|e| io(&expected, e))?,
+            })
+        })
+        .collect()
+}

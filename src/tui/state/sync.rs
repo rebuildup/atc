@@ -98,7 +98,7 @@ impl AppState {
         self.sync_watch();
         self.sync_cache_fetches(project);
         self.sync_follow();
-        self.sync_test_statuses();
+        self.sync_test_statuses(project);
         self.sync_detail();
         self.expire_toasts();
     }
@@ -252,7 +252,7 @@ impl AppState {
 
     // Only the last drawn viewport and inspector can claim a current result.
     // Newly exposed rows remain unverified until the next sync.
-    fn sync_test_statuses(&mut self) {
+    fn sync_test_statuses(&mut self, project: &WorkspaceRoot) {
         self.test_statuses.clear();
         let visible = self.visible_indices();
         let start = self
@@ -270,7 +270,8 @@ impl AppState {
             };
             let key = problem.key();
             if let Some(test) = self.results.get(&key).and_then(|r| r.test.as_ref()) {
-                self.test_statuses.insert(key, test.status(problem, None));
+                self.test_statuses
+                    .insert(key, test.status(project, problem, None));
             }
         }
     }

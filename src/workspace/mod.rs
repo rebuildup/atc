@@ -26,6 +26,7 @@ pub mod manifest;
 pub mod materialize;
 pub mod order;
 mod problem;
+pub(crate) mod python;
 pub mod runtime;
 pub mod scope;
 pub(crate) mod template;
