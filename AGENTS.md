@@ -11,6 +11,9 @@ silently tolerating drift.
 
 - Design SSOT: `docs/v2-design.md` (parent Issue rebuildup/atc#590;
   synced to the shipped CLI/TUI contract by #598).
+- v3.5.0 language/runtime contract: `docs/v2-design.md` §0 (#945).
+  On `release-3-5-0`, that section governs language-independent paths;
+  Rust-specific rules below remain binding for Rust workspaces.
 - Requirements / milestone state: GitHub Issues (#590 parent;
   #592/#593/#594 TUI contract, #595 distribution, #596 release
   identity, #597 dogfooding fixes, #598 this sync).
@@ -38,11 +41,13 @@ silently tolerating drift.
   `commands::*` cores and `.atc/` state — never fork behavior between
   them (design doc §8).
 - One workspace layout: atc root holds `.atc/` runtime state plus
-  per-contest packages `<contest>/{Cargo.toml,src/<label>.rs,
-  cases/<label>/{problem.json,sample_*}}`; a contest directory may
-  also serve as a standalone contest root (design doc §5). The
-  replaced v2.0.0 `<label>/{main.rs,cases/,problem.json}` layout
-  is detected and refused, never migrated or mixed.
+  `<contest>/src/<label>.<ext>` and `cases/<label>/{problem.json,sample_*}`.
+  Rust keeps its standalone Cargo package; Python/PyPy use `.py` without
+  generating Cargo files. One source family per root; the runtime selects
+  the source path and execution/submission contract (design doc §0, §5).
+  A contest directory may also serve as a standalone contest root. The
+  replaced v2.0.0 `<label>/{main.rs,cases/,problem.json}` layout is
+  detected and refused, never migrated or mixed.
 - Every `.rs` file under `src/` must stay at or below 500 lines;
   CI enforces this. Split modules instead of growing files.
 - Code, identifiers, comments, commit messages: English.
