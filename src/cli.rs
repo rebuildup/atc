@@ -97,8 +97,10 @@ pub enum Command {
     Submit {
         /// Problem to submit (default: the only joined problem).
         problem: Option<String>,
-        /// Language pattern matched against the submit form
-        /// (default: `language` in `.atc/config.json`, else `rust`).
+        /// Language matched against the submit form: the runtime
+        /// keyword or an exact official versioned name
+        /// (default: `language` in `.atc/config.json`, else the
+        /// workspace runtime).
         #[arg(long)]
         language: Option<String>,
     },

@@ -111,7 +111,14 @@ fn pick_new_submission(
 /// Comparison key for a language display name: lowercase, ASCII
 /// parenthesized tags stripped, whitespace collapsed. `Rust
 /// (1.85.0)` and `Rust` compare equal; `C` and `C++` do not.
+/// `PyPy` is kept distinct from `CPython`: stripping the
+/// parenthesized tag would collapse `Python (PyPy 3.11-v7.3.20)`
+/// and `Python (3.13.7)` onto the same `python` key and let a
+/// submission be attributed to the wrong implementation (#950).
 fn lang_key(value: &str) -> String {
+    if value.to_lowercase().contains("pypy") {
+        return "pypy".to_owned();
+    }
     let mut out = String::with_capacity(value.len());
     let mut depth = 0u32;
     for c in value.chars() {
@@ -464,5 +471,13 @@ mod tests {
         assert_eq!(lang_key("Rust (1.85.0)"), lang_key("Rust"));
         assert_eq!(lang_key("C++ (GCC 12.2)"), "c++");
         assert_ne!(lang_key("C"), lang_key("C++"));
+        // CPython and PyPy submissions must never share a key.
+        assert_eq!(lang_key("Python (PyPy 3.11-v7.3.20)"), "pypy");
+        assert_eq!(lang_key("PyPy"), "pypy");
+        assert_eq!(lang_key("Python (3.13.7)"), "python");
+        assert_ne!(
+            lang_key("Python (3.13.7)"),
+            lang_key("Python (PyPy 3.11-v7.3.20)")
+        );
     }
 }
