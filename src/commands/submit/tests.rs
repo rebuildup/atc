@@ -288,7 +288,7 @@ fn write_problem(dir: &std::path::Path, contest: &str, task: &str) {
 /// Workspace root + one contest package holding problem `a`.
 fn fixture() -> (tempfile::TempDir, WorkspaceRoot, Scope) {
     let dir = tempfile::tempdir().expect("tempdir");
-    init_project(dir.path()).expect("init");
+    init_project(dir.path(), crate::workspace::runtime::Runtime::Rust).expect("init");
     let root = WorkspaceRoot {
         root: dir.path().to_path_buf(),
         atc_dir: dir.path().join(".atc"),

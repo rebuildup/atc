@@ -72,7 +72,8 @@ fn linked_template_refuses_init_and_join() {
     let (_dir, root) = temp_root();
     let missing = root.root.join("missing.rs");
     std::os::unix::fs::symlink(&missing, root.atc_dir.join("template.rs")).unwrap();
-    let err = crate::workspace::init_project(&root.root).expect_err("linked template");
+    let err = crate::workspace::init_project(&root.root, crate::workspace::runtime::Runtime::Rust)
+        .expect_err("linked template");
     assert!(err.to_string().contains("symlink"), "{err}");
     assert_rejected(&root, "symlink");
     assert!(!missing.exists());
@@ -85,7 +86,8 @@ fn junction_template_refuses_init_and_join() {
     let outside = root.root.join("outside");
     fs::create_dir(&outside).unwrap();
     crate::workspace::boundary::junction_for_test(&root.atc_dir.join("template.rs"), &outside);
-    let err = crate::workspace::init_project(&root.root).expect_err("junctioned template");
+    let err = crate::workspace::init_project(&root.root, crate::workspace::runtime::Runtime::Rust)
+        .expect_err("junctioned template");
     assert!(err.to_string().contains("junction"), "{err}");
     assert_rejected(&root, "junction");
 }

@@ -31,7 +31,7 @@ fn adoptable_rejects_virtual_manifest_contest_package() {
     )
     .expect("problem.json");
     assert!(crate::workspace::is_contest_package(&pkg));
-    assert!(ensure_adoptable(&pkg).is_err());
+    assert!(ensure_adoptable(&pkg, crate::workspace::runtime::Family::Rust).is_err());
 
     // The same package with the atc manifest shape is adoptable.
     fs::write(
@@ -39,7 +39,8 @@ fn adoptable_rejects_virtual_manifest_contest_package() {
         "[package]\nname = \"abc350\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n",
     )
     .expect("package manifest");
-    ensure_adoptable(&pkg).expect("atc-shaped contest package is adoptable");
+    ensure_adoptable(&pkg, crate::workspace::runtime::Family::Rust)
+        .expect("atc-shaped contest package is adoptable");
 }
 
 /// A package holding problem `a` (explicit `path`) plus a name-only

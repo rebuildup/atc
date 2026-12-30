@@ -175,6 +175,7 @@ fn run_tests_inner(
     started: Instant,
     events: &TestEvents<'_>,
 ) -> Result<TestReport> {
+    crate::workspace::runtime::require_rust(root, "atc test")?;
     let (targets, mut skipped) = select_targets(scope, problem, events.phase)?;
     if targets.is_empty() {
         return Err(AppError::usage(if select_problems(scope, None).is_err() {
