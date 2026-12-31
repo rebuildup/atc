@@ -42,7 +42,7 @@ use ratatui::backend::CrosstermBackend;
 use crate::commands::doctor::Check;
 use crate::error::{AppError, Result};
 use crate::tui::layout::Rects;
-use crate::tui::state::{AppState, DoctorRow};
+use crate::tui::state::{AppState, DoctorRow, ToastKind};
 use crate::tui::worker::UiMsg;
 use crate::workspace::{require_root, scope_here};
 
@@ -107,6 +107,9 @@ pub fn run() -> Result<()> {
                 _ => {}
             }
         }
+        if let Some(path) = state.editor_request.take() {
+            edit_in_terminal(&mut terminal, &path, &mut state)?;
+        }
         if state.quit {
             break;
         }
@@ -129,6 +132,41 @@ pub fn run() -> Result<()> {
         state.scroll = rects.inspector_scroll;
     }
     drop(guard);
+    Ok(())
+}
+
+/// Suspends the dashboard, runs the editor on the tty, and restores
+/// the alternate screen (design doc §0.6). Terminal editors
+/// (`$VISUAL`/`$EDITOR`, usually vim/nvim) inherit stdio and own the
+/// terminal until they exit; GUI openers return immediately. A
+/// failure becomes a toast — the dashboard always comes back.
+fn edit_in_terminal(
+    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    path: &std::path::Path,
+    state: &mut AppState,
+) -> Result<()> {
+    let _ = disable_raw_mode();
+    let _ = execute!(
+        io::stdout(),
+        LeaveAlternateScreen,
+        DisableMouseCapture,
+        crossterm::cursor::Show
+    );
+    let launched = crate::tui::editor::run_blocking(path);
+    let _ = execute!(
+        io::stdout(),
+        EnterAlternateScreen,
+        EnableMouseCapture,
+        crossterm::cursor::Hide
+    );
+    let _ = enable_raw_mode();
+    terminal
+        .clear()
+        .map_err(|e| AppError::env(format!("terminal clear failed: {e}")))?;
+    match launched {
+        Ok(program) => state.push_toast(ToastKind::Info, format!("editor: {program}")),
+        Err(err) => state.push_toast(ToastKind::Warn, format!("editor failed: {err}")),
+    }
     Ok(())
 }
 

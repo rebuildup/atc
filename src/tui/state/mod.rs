@@ -174,6 +174,10 @@ pub struct AppState {
     pub doctor_checks: Option<Vec<DoctorRow>>,
     /// Quit requested.
     pub quit: bool,
+    /// Pending editor launch for the selected variant's source;
+    /// the run loop suspends the dashboard, runs the editor, and
+    /// restores (design doc §0.6).
+    pub editor_request: Option<PathBuf>,
     /// Frame counter (spinner animation, toast expiry).
     pub tick: u64,
     /// `.atc/activities/` dir mtime seen at last activity reload.
@@ -267,6 +271,7 @@ impl AppState {
             pending_jobs: Vec::new(),
             doctor_checks: None,
             quit: false,
+            editor_request: None,
             tick: 0,
             activities_mtime: None,
             last_activity_sweep_ms: 0,

@@ -47,11 +47,12 @@ pub(crate) fn open_picker(state: &mut AppState, project: &WorkspaceRoot) {
     };
 }
 
-/// `e`: opens the selected problem's selected-variant source in the
-/// user's editor (`$VISUAL`/`$EDITOR`/OS default, detached — never
-/// blocks or waits, design doc §0.6). An unresolvable variant falls
-/// back to the deterministic `source_path()` guess so *some* answer
-/// file still opens.
+/// `e`: queues the selected problem's selected-variant source for
+/// the configured editor (`$VISUAL`/`$EDITOR`/OS default). The run
+/// loop suspends the dashboard, runs the editor on the tty, and
+/// restores — terminal editors like `vim` work (design doc §0.6).
+/// An unresolvable variant falls back to the deterministic
+/// `source_path()` guess so *some* answer file still opens.
 pub(crate) fn open_editor(state: &mut AppState, project: &WorkspaceRoot) {
     let Some(problem) = state.selected_entry().cloned() else {
         state.push_toast(ToastKind::Warn, "no problem selected");
@@ -61,9 +62,7 @@ pub(crate) fn open_editor(state: &mut AppState, project: &WorkspaceRoot) {
         |_| problem.source_path(),
         |runtime| problem.source_path_for(runtime),
     );
-    if let Err(err) = crate::tui::editor::open(&path) {
-        state.push_toast(ToastKind::Warn, format!("editor failed: {err}"));
-    }
+    state.editor_request = Some(path);
 }
 
 /// Variant-picker keys: ↑↓/j/k move, Enter/Space persist the choice

@@ -69,6 +69,7 @@ pub(crate) fn fixture_state(problems: &[&str]) -> AppState {
         pending_jobs: Vec::new(),
         doctor_checks: None,
         quit: false,
+        editor_request: None,
         tick: 0,
         activities_mtime: None,
         last_activity_sweep_ms: 0,

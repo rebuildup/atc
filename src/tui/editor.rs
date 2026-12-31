@@ -1,11 +1,11 @@
 //! Editor launch for the selected answer source (design doc §0.6).
 //!
 //! `$VISUAL` → `$EDITOR` → OS default opener (`open` on macOS,
-//! `start` on Windows, `xdg-open` elsewhere). The child is spawned
-//! detached and never waited on — the TUI keeps rendering and a
-//! launch failure surfaces as a toast, never a crash. The alternate
-//! screen is untouched: whatever the editor does to the terminal is
-//! its own business.
+//! `start` on Windows, `xdg-open` elsewhere). The run loop suspends
+//! the dashboard (raw mode off, alternate screen left) before
+//! [`run_blocking`] so a terminal editor such as `vim`/`nvim` owns
+//! the tty; GUI openers return immediately. A launch failure surfaces
+//! as a toast, never a crash.
 
 use std::env;
 use std::ffi::OsString;
@@ -14,18 +14,24 @@ use std::process::Command;
 
 use crate::error::{AppError, Result};
 
-/// Opens `path` in the configured editor, detached.
+/// Runs the resolved editor on `path` and waits for it to exit,
+/// returning the program name for the confirmation toast. The
+/// caller must already have suspended the dashboard terminal — the
+/// child inherits stdio so terminal editors work.
 ///
 /// # Errors
 ///
-/// When the resolved program cannot be spawned.
-pub fn open(path: &Path) -> Result<()> {
+/// When the resolved program cannot be spawned or waited on.
+pub fn run_blocking(path: &Path) -> Result<String> {
     let (program, args) = argv(env::var("VISUAL").ok(), env::var("EDITOR").ok(), path);
-    Command::new(&program)
+    let mut child = Command::new(&program)
         .args(&args)
         .spawn()
         .map_err(|e| AppError::env(format!("cannot launch editor ({program}): {e}")))?;
-    Ok(())
+    child
+        .wait()
+        .map_err(|e| AppError::env(format!("editor ({program}) wait failed: {e}")))?;
+    Ok(program)
 }
 
 /// `(program, args)` for `path`: the first non-empty of `$VISUAL`,
