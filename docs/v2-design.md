@@ -139,7 +139,9 @@ root `config.json` の `runtime` は新規解答の既定値に役割を限定
   誤帰属をしない)。帰属は実行順や現在の選択設定に依存せず、
   provenance の捏造もしない。`tests` map が存在する間、読み
   出しは `tests` のみを見て旧スロットを他 variant の根拠に
-  しない。
+  しない。帰属判定は `record_test` の書き込み経路で行うため、
+  帰属不能→後に帰属可能へ変化した記録は次回の test 実行まで
+  未検証のまま保全される(過剰に信用しない方向にのみ倒れる)。
 - TestResultFile の provenance fingerprint は v3.5.0 の契約を
   維持し、runtime・interpreter identity・ソース・ケースを束縛
   する。異なる variant の PASS/STALE/UNVERIFIED は互いに独立

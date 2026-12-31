@@ -181,6 +181,43 @@ fn legacy_python_pass_survives_first_rust_run() {
     assert!(stored.tests.contains_key("rust"));
 }
 
+/// #978: `python` and `pypy` share `src/a.py`, so attribution
+/// hinges on the interpreter identity inside the fingerprint. A
+/// legacy `.py` record made under `PyPy` must land in `tests.pypy`,
+/// never `tests.python`. Skips when `CPython` is unresolvable — with
+/// no interpreter identities at all the two snapshots are identical
+/// and the record stays unattributed by design.
+#[test]
+fn legacy_pypy_record_attributes_to_pypy_not_python() {
+    let (_dir, project) = temp_project();
+    if env_identity_for(&project, Runtime::Python).is_none() {
+        return;
+    }
+    let mut a = problem("abc352", "abc352_a", "a");
+    a.package = project.root.join("abc352");
+    let src = a.package.join("src");
+    fs::create_dir_all(&src).expect("src dir");
+    fs::write(src.join("a.py"), "print(1)\n").expect("python source");
+    let cases = a.cases_dir();
+    fs::create_dir_all(&cases).expect("cases dir");
+    fs::write(cases.join("sample_1.in"), b"1\n").expect("input");
+    fs::write(cases.join("sample_1.out"), b"1\n").expect("expected");
+    record_pass(&project, &a, Runtime::Pypy);
+    rewrap_as_legacy(&project, &a, Runtime::Pypy);
+
+    // A CPython run first must not claim the PyPy record.
+    record_pass(&project, &a, Runtime::Python);
+
+    let stored = read_results(&project, a.contest(), a.task()).unwrap();
+    assert!(stored.test.is_none(), "attributed slot must migrate");
+    assert!(
+        stored.tests.contains_key("pypy"),
+        "legacy PyPy verdict must be preserved: {stored:?}"
+    );
+    assert!(stored.tests.contains_key("python"));
+    assert!(!stored.tests.contains_key("rust"));
+}
+
 /// #978: a legacy record with no usable fingerprint stays in the
 /// `test` slot unattributed — preserved on disk, never overwritten
 /// or mistaken for the new variant's result.
