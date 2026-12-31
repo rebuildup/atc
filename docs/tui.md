@@ -1,6 +1,6 @@
 # TUI：エディターの横で結果を読む
 
-`.atc/` のある作業場で、端末から引数なしの `atc` を起動します。別の端末やペインで `nvim abc081/src/b.rs` を開けば、TUI を閉じずに編集できます。保存後に TUI の `t` で実行するか、別端末で `atc test abc081/abc081_b` を実行します。どちらの結果も同じ作業場で確認できます。
+`.atc/` のある作業場で、端末から引数なしの `atc` を起動します。別の端末やペインで `nvim abc081/src/b.rs` を開けば、TUI を閉じずに編集できます。保存後に TUI の `t` で実行するか、別端末で `atc test abc081/abc081_b` を実行します。どちらの結果も同じ作業場で確認できます。問題行の脇にある小さな runtime 表示（`rust` / `python` / `pypy`）は、その問題で今選ばれている variant です。`src/` に `.rs` と `.py` が同居する問題では `v` で variant を選び直せ、`e` で選択中の variant の解答ファイルをエディターで開けます。
 
 ## B を選んで入出力を開く
 
@@ -30,6 +30,8 @@
 | `a` | `AUTO` と `PIN` を切り替える。新しい保存や実行への追従は `AUTO` かつ設定の `auto_follow` が `true` のときだけ。 |
 | `Enter` / `Space`、`Ctrl+D` / `Ctrl+U` | ケースの開閉、右欄のスクロール。 |
 | `t` / `r` | 選択問題をテスト / 問題データと公式サンプルを再取得。 |
+| `v` | 選択問題の variant 選択を開く。その問題が持つ variant（`rust` / `python` / `pypy`）ごとに、対応するソースファイル名とその variant の直近のローカルテスト判定、現在の選択（`(current)`）を一覧する。`↑↓` / `j` / `k` で移動し、`Enter` / `Space` で選ぶと `.atc/selections.json` に記録される。問題行の variant 表示をクリックしても開ける。 |
+| `e` | 選択問題の選択 variant の解答ソースをエディターで開く。`$VISUAL` → `$EDITOR` → OS 既定（macOS は `open`、Windows は `start`、その他は `xdg-open`）の順で起動する。TUI は一時的にダッシュボードを退いてエディターに端末を譲り、終了後に復帰する（`vim`/`nvim` などの端末エディターもそのまま使える。GUI オープナーは即座に戻る）。variant を解決できない問題では従来どおりの解答パスを開く。 |
 | `o` / `O` | 問題文 / 選択コンテストの順位表をブラウザーで開く。 |
 | `J` / `c` | コンテスト・問題を指定して取得 / コンテスト一覧を開く。 |
 | `u` | プロフィール・提出一覧・レート計算。 |
@@ -47,6 +49,7 @@
 | 目的 | パレットに表示される名前 |
 | --- | --- |
 | 問題へ移動・テスト・更新 | `goto …`、`test selected problem`、`refresh cases (get)` |
+| variant とエディター | `pick answer variant`（`v`）、`open source in editor`（`e`） |
 | 実行せず準備・保存時の動作を許可 | `prepare selected solution`、`prepare dependencies`、`allow automatic builds and tests this session` / `disable automatic builds and tests this session` |
 | 問題や記録をブラウザーで見る | `open problem in browser`、`open standings`、`open editorial`、`open my submissions` |
 | 取得やコンテスト切替 | `join contest/problem`、`contests switcher` |
@@ -59,14 +62,16 @@
 
 - **コンテスト（`c`）**：`Tab` / `Shift+Tab` または `→` / `←` で作業場・オンライン一覧・入力欄を切り替えます。一覧では上下キーか `j` / `k`、`Enter` で選択します。作業場の `all` で絞り込みを解除。オンライン一覧の `r` は再取得、`J` は直接取得、`w` は開始待ちの登録・解除です。未取得で開始前のコンテストは `Enter` でも開始待ちにできます。開始時刻に自動で `join` が走り、公式の参加登録が必要なら認証も必要です。自動取得させたくなければ開始前に `w` で取り消し、`watch cancelled` を確認します。入力欄かメイン画面の `J` では問題 ID・コンテスト ID・公式 URL を入力します。
 - **プロフィール（`u`）**：`Tab` / `Shift+Tab` または `]` / `[` で `overview`・`submissions`・`calculator` を切り替えます。計算タブ以外では左右キー、`1` / `2` / `3` でも切替、上下キーか `j` / `k` で移動。提出一覧で `Enter` / `o` はブラウザーで詳細を開きます。`r` で表示中のデータを取得し直します。計算タブでは数値を入力し、`Backspace` で削除、上下で ±50、左右で ±100。計算は目安で、公式の確定値ではありません。
-- **設定（`,`）**：`Tab` / `]` / `,` で次の区分、`[` で前の区分、上下で項目を選択。`→` / `Enter` / `Space` で次の値、`←` で前の値。既定の配色を変えるには、`,` → `Tab` 2 回 → `↓` 1 回（`auto_follow` から `theme` へ）→ `→` の順に押します（Python/PyPy の作業場では `runtime` 行が増えるため項目の位置が変わります）。`dark` から `high_contrast` に変わったら `Esc` で戻ります。`l` / `L` / `d` から認証・診断も開けます。[設定値の一覧](settings.md)
-  Python/PyPy の作業場には `runtime` の切替行（CPython ↔ PyPy）があり、同じ `.py` 解答のまま実行環境を変えられます。runtime を変えると `language` の指定は自動で解除され、新しい runtime の既定に戻ります。Rust の作業場では代わりに `build_profile` が表示され、runtime の切替はありません。
+- **設定（`,`）**：`Tab` / `]` / `,` で次の区分、`[` で前の区分、上下で項目を選択。`→` / `Enter` / `Space` で次の値、`←` で前の値。既定の配色を変えるには、`,` → `Tab` 2 回 → `↓` 1 回（`auto_follow` から `theme` へ）→ `→` の順に押します。`dark` から `high_contrast` に変わったら `Esc` で戻ります。`l` / `L` / `d` から認証・診断も開けます。[設定値の一覧](settings.md)
+  すべての作業場に `runtime` の切替行があり、`rust` / `python`（CPython）/ `pypy` を選べます。これは**新しく `join` する解答の既定 runtime**で、既存問題の variant は変わりません（問題ごとの切替は `v` の variant 選択）。runtime を変えると `language` の指定は自動で解除され、新しい runtime の既定に戻ります。Rust の作業場では代わりに `build_profile` も表示されます。
 - **診断・キー一覧（`d` / `?`）**：`Esc` または `q` で閉じます。Rust 更新の差分画面は上下でスクロール、`a` が適用、`Esc` が閉じる操作です。
 - **提出確認（`s`）**：準備中と確認画面では `Esc` / `n` で取消。確認画面の `Enter` / `y` は実際の提出を開始する操作です。送信後の案内でブラウザーを開ける場合は `o`、閉じるには `Esc`。公式フォームがブラウザー認証を求める場合は、拡張がフォームを記入した状態（未送信）まで進み、認証と Submit はブラウザーで自分で行います。フォームに保存済みソースと異なる下書きがあるときは、何も変更しないままブラウザーのページ内確認で「下書きを残す / 保存済みソースで置き換える / キャンセル」を選びます。TUI は結果の案内だけを表示し、再実行はしません。[送信前後の違い](browser.md)
 
 各画面は `Esc` で戻れます。端末の幅が狭い場合は広げるか、[表示密度](settings.md) を変えて見比べてください。`sync Rust environment` / `inspect contest Rust update` は Rust の作業場向けで、Python/PyPy の作業場では適用外として案内されます。
 
 ## `PASS` が今の解答の結果か確かめる
+
+判定は問題ごとの選択 variant に紐づきます。同じ問題に Rust と Python の解答があっても、variant ごとの結果は独立で、他の variant の `PASS` は現在の variant の根拠になりません。variant を切り替えたあとは、その variant で全件を実行し直してください。
 
 | 表示 | 意味と次の一手 |
 | --- | --- |
