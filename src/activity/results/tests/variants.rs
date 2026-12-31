@@ -5,6 +5,7 @@ use super::*;
 use crate::commands::test::engine::Verdict;
 use crate::state::WorkspaceRoot;
 use crate::workspace::ProblemRef;
+use crate::workspace::runtime::Runtime;
 use std::fs;
 
 /// A contest package holding *both* `src/a.rs` and `src/a.py` plus
@@ -78,49 +79,178 @@ fn per_variant_results_are_independent() {
     );
 }
 
-/// Design doc §0.5: a pre-variant file's single `test` slot is
-/// attributed to the resolved variant on read, and `record_test`
-/// migrates it into the `tests` map.
+/// Re-wraps the recorded `tests[runtime]` entry as a pre-variant
+/// single-slot file — the v3.5.0 on-disk shape (#978 fixtures).
+fn rewrap_as_legacy(project: &WorkspaceRoot, problem: &ProblemRef, runtime: Runtime) {
+    let stored = read_results(project, problem.contest(), problem.task()).unwrap();
+    let entry = stored.tests[runtime.as_str()].clone();
+    write_results(
+        project,
+        problem.contest(),
+        problem.task(),
+        &ProblemResults {
+            problem: problem.key(),
+            test: Some(entry),
+            ..ProblemResults::default()
+        },
+    )
+    .unwrap();
+}
+
+/// Records one passing attempt for `runtime` on `problem`.
+fn record_pass(project: &WorkspaceRoot, problem: &ProblemRef, runtime: Runtime) {
+    let pairs = crate::commands::test::cases::collect_cases(problem, None).unwrap();
+    let env = env_identity_for(project, runtime);
+    record_test(
+        project,
+        &[case(problem, Verdict::Pass, true)],
+        &[TestAttempt::begin_cases(
+            problem, runtime, None, &pairs, env,
+        )],
+    )
+    .unwrap();
+}
+
+/// Design doc §0.5 / #978: a v3.5.0 Rust PASS survives a first
+/// `test @python` — the legacy slot is attributed by its stored
+/// fingerprint, never by the currently resolved variant or run order.
 #[test]
-fn legacy_single_slot_is_attributed_and_migrated() {
+fn legacy_rust_pass_survives_first_python_run() {
     use crate::workspace::runtime::Runtime;
     let (_dir, project) = temp_project();
     let a = test_inputs(&project, "abc350", "abc350_a", 1);
-    let legacy = ProblemResults {
-        problem: a.key(),
-        test: Some(TestResultFile {
-            all_pass: false,
-            cases: Vec::new(),
-            runtime: String::new(),
-            updated_at_ms: now_ms(),
-            provenance: None,
-        }),
-        ..ProblemResults::default()
-    };
-    write_results(&project, a.contest(), a.task(), &legacy).expect("old result");
+    record_pass(&project, &a, Runtime::Rust);
+    rewrap_as_legacy(&project, &a, Runtime::Rust);
 
-    // Read path: no `tests` map, so the legacy slot answers for the
-    // resolved (Rust) variant.
+    // Add the Python variant, then run it FIRST — the order that
+    // used to move the Rust verdict into `tests.python` and lose it.
+    fs::write(a.package.join("src/a.py"), "print(1)\n").expect("python source");
+    record_pass(&project, &a, Runtime::Python);
+
     let stored = read_results(&project, a.contest(), a.task()).unwrap();
-    assert!(stored.tests.is_empty());
-    assert!(stored.test_for(Runtime::Rust).is_some());
-    assert!(stored.selected_test(&a).is_some());
+    assert!(stored.test.is_none(), "attributed slot must migrate");
+    assert!(
+        stored.tests.contains_key("rust"),
+        "legacy Rust verdict must be preserved: {stored:?}"
+    );
+    assert!(stored.tests.contains_key("python"));
+    assert_eq!(
+        submission_test_status_for(&project, &a, "fn main() {}", Runtime::Rust),
+        TestStatus::Full
+    );
+    assert_eq!(
+        submission_test_status_for(&project, &a, "print(1)\n", Runtime::Python),
+        TestStatus::Full
+    );
+}
 
-    // A new record migrates the slot into `tests["rust"]` and writes
-    // only the map form.
-    record_test(
+/// #978 reverse direction: a legacy Python PASS survives a first
+/// `test @rust`. Skips when no `CPython` is resolvable — without an
+/// interpreter identity the `.py` snapshot cannot be attributed
+/// uniquely against `PyPy` and the record stays unattributed by design.
+#[test]
+fn legacy_python_pass_survives_first_rust_run() {
+    use crate::workspace::runtime::Runtime;
+    let (_dir, project) = temp_project();
+    if env_identity_for(&project, Runtime::Python).is_none() {
+        return;
+    }
+    // Python-only package: `src/a.py` + cases, no `a.rs`.
+    let mut a = problem("abc351", "abc351_a", "a");
+    a.package = project.root.join("abc351");
+    let src = a.package.join("src");
+    fs::create_dir_all(&src).expect("src dir");
+    fs::write(src.join("a.py"), "print(1)\n").expect("python source");
+    let cases = a.cases_dir();
+    fs::create_dir_all(&cases).expect("cases dir");
+    fs::write(cases.join("sample_1.in"), b"1\n").expect("input");
+    fs::write(cases.join("sample_1.out"), b"1\n").expect("expected");
+    record_pass(&project, &a, Runtime::Python);
+    rewrap_as_legacy(&project, &a, Runtime::Python);
+
+    // Add the Rust variant, then run it FIRST.
+    fs::write(src.join("a.rs"), "fn main() {}\n").expect("rust source");
+    record_pass(&project, &a, Runtime::Rust);
+
+    let stored = read_results(&project, a.contest(), a.task()).unwrap();
+    assert!(stored.test.is_none(), "attributed slot must migrate");
+    assert!(
+        stored.tests.contains_key("python"),
+        "legacy Python verdict must be preserved: {stored:?}"
+    );
+    assert!(stored.tests.contains_key("rust"));
+}
+
+/// #978: a legacy record with no usable fingerprint stays in the
+/// `test` slot unattributed — preserved on disk, never overwritten
+/// or mistaken for the new variant's result.
+#[test]
+fn legacy_slot_without_fingerprint_is_preserved_unattributed() {
+    use crate::workspace::runtime::Runtime;
+    let (_dir, project) = temp_project();
+    let a = test_inputs(&project, "abc350", "abc350_a", 1);
+    write_results(
         &project,
-        &[case(&a, Verdict::Pass, true)],
-        &[TestAttempt::begin(&a, None)],
+        a.contest(),
+        a.task(),
+        &ProblemResults {
+            problem: a.key(),
+            test: Some(TestResultFile {
+                all_pass: true,
+                cases: Vec::new(),
+                runtime: String::new(),
+                provenance: None,
+                updated_at_ms: now_ms(),
+            }),
+            ..ProblemResults::default()
+        },
     )
     .unwrap();
+
+    record_pass(&project, &a, Runtime::Rust);
+
     let stored = read_results(&project, a.contest(), a.task()).unwrap();
-    assert!(stored.test.is_none(), "legacy slot must not be rewritten");
+    assert!(stored.test.is_some(), "unattributed record must be kept");
     assert!(stored.tests.contains_key("rust"));
     let text = fs::read_to_string(project.result_file(a.contest(), a.task())).unwrap();
     let json: serde_json::Value = serde_json::from_str(&text).unwrap();
-    assert!(json.get("test").is_none(), "{text}");
-    assert!(json["tests"]["rust"].is_object(), "{text}");
+    assert!(json.get("test").is_some(), "{text}");
+}
+
+/// #978: a legacy record whose source changed since the run matches
+/// no variant — it stays unattributed even after other variants
+/// record results, and re-attributes if the source is restored.
+#[test]
+fn legacy_slot_with_changed_source_is_preserved_then_reattributed() {
+    use crate::workspace::runtime::Runtime;
+    let (_dir, project) = temp_project();
+    let a = test_inputs(&project, "abc350", "abc350_a", 1);
+    record_pass(&project, &a, Runtime::Rust);
+    rewrap_as_legacy(&project, &a, Runtime::Rust);
+
+    // Source drifted since the recorded run: fingerprint matches
+    // nothing, so the first foreign run must not claim it.
+    fs::write(
+        a.source_path_for(Runtime::Rust),
+        "fn main() { println!(\"x\"); }",
+    )
+    .expect("edit rust source");
+    fs::write(a.package.join("src/a.py"), "print(1)\n").expect("python source");
+    record_pass(&project, &a, Runtime::Python);
+
+    let stored = read_results(&project, a.contest(), a.task()).unwrap();
+    assert!(stored.test.is_some(), "drifted record stays unattributed");
+    assert!(!stored.tests.contains_key("rust"));
+    assert!(stored.tests.contains_key("python"));
+
+    // Restoring the exact bytes makes the fingerprint match again;
+    // the next record migrates the legacy entry to `tests.rust`.
+    fs::write(a.source_path_for(Runtime::Rust), "fn main() {}").expect("restore");
+    record_pass(&project, &a, Runtime::Python);
+    let stored = read_results(&project, a.contest(), a.task()).unwrap();
+    assert!(stored.test.is_none());
+    assert!(stored.tests.contains_key("rust"));
+    assert!(stored.tests.contains_key("python"));
 }
 
 /// Design doc §0.5: a legacy record attributed to the wrong variant
