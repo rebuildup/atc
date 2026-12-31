@@ -373,7 +373,7 @@ fn settings_key(
         }
         KeyCode::Up => item = item.saturating_sub(1),
         KeyCode::Down => {
-            item = (item + 1).min(settings::item_count(section).saturating_sub(1));
+            item = (item + 1).min(settings::item_count(state, section).saturating_sub(1));
         }
         KeyCode::Char(',' | ']') | KeyCode::Tab => {
             section = (section + 1) % settings::section_count();
@@ -408,7 +408,7 @@ fn settings_key(
         }
         _ => {}
     }
-    item = item.min(settings::item_count(section).saturating_sub(1));
+    item = item.min(settings::item_count(state, section).saturating_sub(1));
     state.overlay = Overlay::Settings { section, item };
 }
 
@@ -453,9 +453,17 @@ fn open_submit(state: &mut AppState) {
         request,
         target: problem.key(),
     };
+    // Resolve the same request the CLI computes: explicit config
+    // override wins, an unset `language` defers to the runtime
+    // (#956). An unparsable `runtime` falls back to Rust for display
+    // only — `prepare_confirmation` re-resolves strictly and reports
+    // the real error.
+    let runtime = crate::workspace::runtime::Runtime::parse(&state.config.runtime)
+        .unwrap_or(crate::workspace::runtime::Runtime::Rust);
+    let language = state.config.submit_language(None, runtime).to_owned();
     state.pending_jobs.push(Job::PrepareSubmit {
         problem: Box::new(problem),
-        language: state.config.language.clone(),
+        language,
         request,
     });
 }

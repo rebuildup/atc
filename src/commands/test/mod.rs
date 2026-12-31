@@ -4,6 +4,7 @@ pub(crate) mod build;
 pub(crate) mod cases;
 pub(crate) mod diff;
 pub(crate) mod engine;
+mod launch;
 mod preparation_cache;
 pub(crate) mod prepare;
 pub(crate) mod report;
@@ -205,9 +206,9 @@ fn run_tests_inner(
             phase: events.phase,
             note: events.note,
             original_timeout: timeout,
-            started_target: &|problem, pairs| {
+            started_target: &|problem, pairs, env| {
                 active.replace(Some(crate::activity::results::TestAttempt::begin_cases(
-                    problem, case, pairs,
+                    problem, case, pairs, env,
                 )));
             },
             finished_target: &|cases| {
@@ -295,7 +296,11 @@ fn untestable_reason(problem: &ProblemRef) -> Option<String> {
         return Some("linked file in problem package".to_owned());
     }
     if !problem.source_path().is_file() {
-        return Some(format!("missing src/{}.rs", problem.label));
+        return Some(format!(
+            "missing src/{}{}",
+            problem.label,
+            problem.source_suffix()
+        ));
     }
     let has_inputs = fs::read_dir(problem.cases_dir()).is_ok_and(|entries| {
         entries.flatten().any(|e| {

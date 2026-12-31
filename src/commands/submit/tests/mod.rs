@@ -113,7 +113,12 @@ fn wrong_ambiguous_challenged_or_edited_submission_cannot_reach_loopback() {
     ] {
         let error = plan_for(&form)
             .and_then(|plan| {
-                super::require_direct_form(&plan.problem, &form, Some(&plan.language))?;
+                super::require_direct_form(
+                    &plan.problem,
+                    &form,
+                    Some(&plan.language),
+                    plan.runtime,
+                )?;
                 super::post_plan(&client, &endpoint, &plan, form.csrf_token)
             })
             .expect_err("submission stopped");
@@ -164,7 +169,13 @@ fn challenged_form_returns_manual_instructions_without_credentials() {
     let form = crate::parse::submit::parse_submit_form(html)
         .expect("parse")
         .expect("submit form");
-    let err = super::require_direct_form(&problem, &form, None).expect_err("manual recovery");
+    let err = super::require_direct_form(
+        &problem,
+        &form,
+        None,
+        crate::workspace::runtime::Runtime::Rust,
+    )
+    .expect_err("manual recovery");
     let message = err.to_string();
     assert!(message.starts_with("not sent:"));
     assert!(message.contains("abc350_a"));
@@ -288,7 +299,7 @@ fn write_problem(dir: &std::path::Path, contest: &str, task: &str) {
 /// Workspace root + one contest package holding problem `a`.
 fn fixture() -> (tempfile::TempDir, WorkspaceRoot, Scope) {
     let dir = tempfile::tempdir().expect("tempdir");
-    init_project(dir.path()).expect("init");
+    init_project(dir.path(), crate::workspace::runtime::Runtime::Rust).expect("init");
     let root = WorkspaceRoot {
         root: dir.path().to_path_buf(),
         atc_dir: dir.path().join(".atc"),
@@ -417,3 +428,5 @@ fn junctioned_source_dir_is_refused_before_any_client_or_post() {
     .expect_err("junctioned case dir must be refused");
     assert!(err.to_string().contains("symlink/junction"), "{err}");
 }
+
+mod python;

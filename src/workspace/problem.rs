@@ -119,13 +119,38 @@ impl ProblemRef {
         format!("{}/{}", self.info.contest, self.label)
     }
 
-    /// `src/<label>.rs` — the Cargo bin source for this problem.
+    /// `src/<label>.<ext>` — the solution source for this problem;
+    /// the extension follows the package's source family (`.rs` for
+    /// Rust/Cargo packages, `.py` for Python/PyPy packages, design
+    /// doc §0.2).
     #[must_use]
     pub fn source_path(&self) -> PathBuf {
-        self.package.join("src").join(format!("{}.rs", self.label))
+        self.package
+            .join("src")
+            .join(format!("{}{}", self.label, self.source_suffix()))
     }
 
-    /// `src/<label>.rs` display form relative to the package
+    /// `.<ext>` suffix of this problem's solution source.
+    #[must_use]
+    pub fn source_suffix(&self) -> String {
+        match super::package_family(&self.package) {
+            Some(crate::workspace::runtime::Family::Python) => ".py".to_owned(),
+            Some(crate::workspace::runtime::Family::Rust) => ".rs".to_owned(),
+            // No family evidence (e.g. a Cargo-free package whose
+            // problems are all statement-only): the file on disk is
+            // the ground truth; `.rs` remains the default.
+            None => {
+                let stem = self.package.join("src").join(&self.label);
+                if stem.with_extension("py").is_file() {
+                    ".py".to_owned()
+                } else {
+                    ".rs".to_owned()
+                }
+            }
+        }
+    }
+
+    /// `src/<label>.<ext>` display form relative to the package
     /// directory, for UI hints (`abc351/src/a.rs`).
     #[must_use]
     pub fn source_display(&self) -> String {
@@ -133,7 +158,7 @@ impl ProblemRef {
             || self.package.display().to_string(),
             |n| n.to_string_lossy().into_owned(),
         );
-        format!("{package}/src/{}.rs", self.label)
+        format!("{package}/src/{}{}", self.label, self.source_suffix())
     }
 
     /// `cases/<label>/` — sample and user case files.

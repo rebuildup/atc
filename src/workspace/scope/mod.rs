@@ -213,14 +213,23 @@ fn resolve_collection(root: &WorkspaceRoot, cwd: &Path) -> Result<ScopeKind> {
     Ok(ScopeKind::Contest(contest))
 }
 
-/// `true` when `dir` is shaped like a contest package — a manifest
-/// plus a `cases/` tree — even when every `problem.json` inside is
-/// broken. [`is_contest_package`] requires at least one *valid*
-/// problem; without this wider check a package whose metadata is
-/// entirely corrupt would silently widen problem scope to the whole
-/// collection instead of erroring on the invalid entry.
+/// `true` when `dir` is shaped like a contest package — official
+/// problem metadata plus a `cases/` tree — even when every
+/// `problem.json` inside is broken. [`is_contest_package`] requires
+/// at least one *recognized* problem entry; without this wider check
+/// a package whose metadata is entirely corrupt would silently widen
+/// problem scope to the whole collection instead of erroring on the
+/// invalid entry.
+///
+/// Both source families are covered: Rust packages carry `Cargo.toml`,
+/// Python/PyPy packages the same `cases/` + `src/` shape without one
+/// (design doc §0.2).
 fn looks_like_contest_package(dir: &Path) -> bool {
-    is_contest_package(dir) || (dir.join("Cargo.toml").is_file() && dir.join("cases").is_dir())
+    is_contest_package(dir)
+        || (dir.join("Cargo.toml").is_file() && dir.join("cases").is_dir())
+        || (!dir.join("Cargo.toml").is_file()
+            && dir.join("cases").is_dir()
+            && dir.join("src").is_dir())
 }
 
 /// `true` when `problem_dir` must be treated as a problem scope:

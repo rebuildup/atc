@@ -11,26 +11,33 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-use crate::error::{AppError, Result, io};
+use crate::error::{AppError, Result};
 use crate::state::WorkspaceRoot;
 use crate::workspace::ProblemRef;
 
 use super::SkippedTarget;
-use super::build::{BuiltBin, DependencyArtifacts, build_problem};
+use super::build::{BuiltBin, DependencyArtifacts};
+use super::launch::{Launch, case_jobs, prepare_launch};
 use super::run::{CaseTiming, run_case};
 use super::{cases, report};
 
 pub(crate) use super::diff::diff;
 pub(crate) use super::report::CaseReport;
 
-/// One sample-case job: which binary, which input/expected pair.
+/// One sample-case job: which program, which input/expected pair.
 pub(crate) struct CaseJob {
     /// The problem under test.
     pub problem: ProblemRef,
     /// 1-based case index.
     pub case: usize,
-    /// Built solution binary.
+    /// Program to execute: the built binary for Rust, the resolved
+    /// interpreter for Python/PyPy.
     pub exe: PathBuf,
+    /// Arguments after the program (`-X int_max_str_digits=0` and
+    /// the script path for Python; empty for Rust).
+    pub args: Vec<std::ffi::OsString>,
+    /// Working directory override (contest package dir for Python).
+    pub cwd: Option<PathBuf>,
     /// `.in` file.
     pub input: PathBuf,
     /// Expected output captured before execution.
@@ -121,11 +128,17 @@ pub(super) fn millis(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
+type StartedTarget<'a> = &'a dyn Fn(&ProblemRef, &[cases::CasePair], Option<String>);
+
 pub(super) struct Progress<'a> {
     pub started: Instant,
     pub phase: &'a (dyn Fn(&str) + Sync),
     pub note: &'a dyn Fn(&str),
-    pub started_target: &'a dyn Fn(&ProblemRef, &[cases::CasePair]),
+    /// `env` is the launch identity of the interpreter this target's
+    /// cases will actually run under (`None` for Rust and for an
+    /// unresolvable Python interpreter) — provenance must bind the
+    /// executed environment, never a later re-resolution (#963).
+    pub started_target: StartedTarget<'a>,
     pub original_timeout: Duration,
     pub finished_target: &'a dyn Fn(&[CaseReport]),
 }
@@ -159,6 +172,8 @@ pub(super) fn execute(
     let phase = progress.phase;
     let multi = targets.len() > 1;
     let (case_sets, skipped) = cases::collect_all_cases(&targets, only_case, multi, phase)?;
+    let ws_runtime = crate::workspace::runtime::resolve(root)?;
+    let mut interpreter = None;
     let mut reports = Vec::new();
     let mut dependencies = Vec::new();
     let mut build_time = Duration::ZERO;
@@ -166,18 +181,49 @@ pub(super) fn execute(
     let first_verdict = OnceLock::new();
 
     for (problem, cases) in case_sets {
-        (progress.started_target)(&problem, &cases);
-        phase(&format!("building {}", problem.display()));
+        let python = crate::workspace::package_family(&problem.package)
+            == Some(crate::workspace::runtime::Family::Python);
+        // Resolve the interpreter before the attempt begins so the
+        // recorded provenance binds the identity of the interpreter
+        // the cases will actually launch, not a config re-read at
+        // finish time. The resolved instance is shared by every
+        // Python target in this run: a mid-run runtime/python.toml/
+        // PATH change is never silently applied to later targets —
+        // it only makes the finished attempt diverge from a fresh
+        // resolution, which records Stale (#963).
+        if python && interpreter.is_none() {
+            interpreter = crate::workspace::python::resolve(root, ws_runtime).ok();
+        }
+        let launch_env = if python {
+            interpreter
+                .as_ref()
+                .and_then(|interp| interp.launch_identity(ws_runtime))
+        } else {
+            None
+        };
+        (progress.started_target)(&problem, &cases, launch_env);
+        phase(&format!(
+            "{} {}",
+            if python { "checking" } else { "building" },
+            problem.display()
+        ));
         let build_started = Instant::now();
-        let build = build_problem(root, &problem, profile);
+        let launch = prepare_launch(
+            root,
+            &problem,
+            profile,
+            ws_runtime,
+            python,
+            &mut interpreter,
+        );
         build_time += build_started.elapsed();
-        let mut result = match build {
-            Ok(BuiltBin {
+        let mut result = match launch {
+            Ok(Launch::Rust(BuiltBin {
                 executable,
                 lock: _lock,
                 dependencies: artifacts,
                 preparation_note,
-            }) => {
+            })) => {
                 if let Some(note) = &preparation_note {
                     (progress.note)(&format!("warning: {}: {note}", problem.display()));
                 }
@@ -186,20 +232,14 @@ pub(super) fn execute(
                     artifacts,
                     preparation_note,
                 });
-                let jobs = cases
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, (input, expected))| {
-                        Ok(CaseJob {
-                            problem: problem.clone(),
-                            case: only_case.unwrap_or(index + 1),
-                            exe: executable.clone(),
-                            input,
-                            expected: fs::read_to_string(&expected)
-                                .map_err(|e| io(&expected, e))?,
-                        })
-                    })
-                    .collect::<Result<Vec<_>>>()?;
+                let jobs = case_jobs(&problem, cases, only_case, executable, Vec::new(), None)?;
+                let run_started = Instant::now();
+                let result = run_cases(jobs, timeout, workers, phase, &first_verdict)?;
+                run_time += run_started.elapsed();
+                result
+            }
+            Ok(Launch::Python { program, args, cwd }) => {
+                let jobs = case_jobs(&problem, cases, only_case, program, args, Some(cwd))?;
                 let run_started = Instant::now();
                 let result = run_cases(jobs, timeout, workers, phase, &first_verdict)?;
                 run_time += run_started.elapsed();
@@ -325,7 +365,7 @@ fn run_cases(
 }
 
 fn evaluate_case(job: CaseJob, timeout: Duration) -> Result<CaseReport> {
-    let run = run_case(&job.exe, &job.input, timeout)?;
+    let run = run_case(&job.exe, &job.args, job.cwd.as_deref(), &job.input, timeout)?;
     let verdict = verdict_of(&run, &job.expected, &run.stdout);
     Ok(CaseReport {
         cmd: report::rerun(&job.problem, job.case),
@@ -374,53 +414,4 @@ fn normalize(text: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn run(timed_out: bool, code: Option<i32>) -> CaseRun {
-        CaseRun {
-            timed_out,
-            exit_code: code,
-            input_digest: ring::digest::digest(&ring::digest::SHA256, b""),
-            input: String::new(),
-            stdout: String::new(),
-            stderr: String::new(),
-            elapsed: Duration::from_millis(1),
-            timing: CaseTiming::default(),
-        }
-    }
-
-    #[test]
-    fn verdict_matrix() {
-        assert_eq!(
-            verdict_of(&run(false, Some(0)), "1\n", "1\n"),
-            Verdict::Pass
-        );
-        assert_eq!(verdict_of(&run(false, Some(0)), "1\n", "2\n"), Verdict::Wa);
-        assert_eq!(verdict_of(&run(false, Some(1)), "1\n", "1\n"), Verdict::Re);
-        assert_eq!(verdict_of(&run(true, None), "1\n", "1\n"), Verdict::Tle);
-    }
-
-    /// The judge ignores per-line trailing whitespace, a missing
-    /// final newline, and CRLF — local verdicts must match.
-    #[test]
-    fn verdict_ignores_trailing_whitespace_like_the_judge() {
-        assert_eq!(
-            verdict_of(&run(false, Some(0)), "1 2\n3\n", "1 2\n3"),
-            Verdict::Pass
-        );
-        assert_eq!(
-            verdict_of(&run(false, Some(0)), "1\n3\n", "1 \t\n3\r\n"),
-            Verdict::Pass
-        );
-        // Interior whitespace and content still count.
-        assert_eq!(
-            verdict_of(&run(false, Some(0)), "1 2\n", "1  2\n"),
-            Verdict::Wa
-        );
-        assert_eq!(
-            verdict_of(&run(false, Some(0)), "1\n\n3\n", "1\n3\n"),
-            Verdict::Wa
-        );
-    }
-}
+mod tests;

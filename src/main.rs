@@ -38,7 +38,7 @@ fn main() {
         return;
     };
     let result = match command {
-        Command::Init { dir } => commands::init::run(dir, json),
+        Command::Init { dir, language } => commands::init::run(dir, language, json),
         Command::Doctor {
             sync_rust,
             rust_language_list,
@@ -47,8 +47,14 @@ fn main() {
             apply_rust,
         } => {
             if sync_rust {
+                if let Err(err) = rust_only("--sync-rust") {
+                    exit_on(Err(err));
+                }
                 rust_env::run_sync(rust_language_list.as_deref(), rust_contest.as_deref(), json)
             } else if inspect_rust || apply_rust.is_some() {
+                if let Err(err) = rust_only("--inspect-rust/--apply-rust") {
+                    exit_on(Err(err));
+                }
                 rust_env::update::run_cli(rust_contest.as_deref(), apply_rust.as_deref(), json)
             } else {
                 commands::doctor::run(json)
@@ -95,3 +101,20 @@ fn exit_on(result: Result<()>) {
 
 /// Shared result alias used across command modules.
 pub type CmdResult<T = ()> = Result<T>;
+
+/// Refuses Rust-only doctor actions inside a Python/PyPy workspace:
+/// they are out of scope for that runtime (design doc §0.3). Outside
+/// a workspace the commands keep their existing behavior.
+fn rust_only(flag: &str) -> crate::error::Result<()> {
+    let python = std::env::current_dir()
+        .ok()
+        .and_then(|cwd| crate::workspace::find_root(&cwd))
+        .and_then(|root| crate::workspace::runtime::resolve(&root).ok())
+        .is_some_and(|r| r.family() == crate::workspace::runtime::Family::Python);
+    if python {
+        return Err(crate::error::AppError::usage(format!(
+            "`{flag}` does not apply to the `python` runtime"
+        )));
+    }
+    Ok(())
+}

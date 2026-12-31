@@ -1,10 +1,11 @@
-//! Problem materialization: `cases/<label>/` + `src/<label>.rs`
+//! Problem materialization: `cases/<label>/` + `src/<label>.<ext>`
 //! written by `atc join` (never clobbers) and refreshed by `atc get`.
 //!
 //! A problem's case directory `cases/<label>/` holds the sample and
 //! user `.in`/`.out` files plus `problem.json` (official identity and
-//! constraints); its solution source is `src/<label>.rs`, the path
-//! the package's `[[bin]]` target points at. There is no
+//! constraints); its solution source is `src/<label>.<ext>` — `.rs`
+//! for Rust packages (the path the `[[bin]]` target points at), `.py`
+//! for Python/PyPy packages (design doc §0.2). There is no
 //! `problem.md`/`meta.json` — the statement text lives on `AtCoder`
 //! (design doc §5.1).
 
@@ -25,9 +26,10 @@ pub struct Materialized {
     pub kept: Vec<String>,
 }
 
-/// Writes `cases/<label>/` and `src/<label>.rs` for one problem:
+/// Writes `cases/<label>/` and `src/<label>.<ext>` for one problem:
 /// `cases/` samples, `problem.json`, and (when a template is supplied)
-/// the solution template. Existing files are kept (reported in
+/// the solution template. `source_ext` is the workspace runtime's
+/// extension (`rs` / `py`). Existing files are kept (reported in
 /// [`Materialized::kept`]); use [`refresh_problem`] via `atc get` to
 /// overwrite statement-derived files.
 ///
@@ -38,6 +40,7 @@ pub fn materialize_problem(
     contest: &ContestProject,
     statement: &ProblemStatement,
     label: &str,
+    source_ext: &str,
     template: Option<&str>,
 ) -> Result<Materialized> {
     let case_dir = contest.dir.join("cases").join(label);
@@ -94,7 +97,7 @@ pub fn materialize_problem(
         fs::create_dir_all(&src_dir).map_err(|e| io(&src_dir, e))?;
         write_or_keep(
             &contest.dir,
-            &src_dir.join(format!("{label}.rs")),
+            &src_dir.join(format!("{label}.{source_ext}")),
             template.as_bytes(),
             &mut out,
         )?;
@@ -277,13 +280,14 @@ mod refresh_tests {
         let (_dir, contest) = temp_contest();
         let statement = statement_with_samples(2);
         let template = Some(crate::workspace::template::DEFAULT);
-        let out = materialize_problem(&contest, &statement, "a", template).expect("materialize");
+        let out =
+            materialize_problem(&contest, &statement, "a", "rs", template).expect("materialize");
         assert!(contest.dir.join("src/a.rs").is_file());
         assert!(contest.dir.join("cases/a/sample_1.in").is_file());
         assert!(contest.dir.join("cases/a/problem.json").is_file());
         assert_ne!(out.written.len(), 0);
         // Second join keeps everything.
-        let out2 = materialize_problem(&contest, &statement, "a", template).expect("re-join");
+        let out2 = materialize_problem(&contest, &statement, "a", "rs", template).expect("re-join");
         assert_eq!(out2.written.len(), 0);
         assert_ne!(out2.kept.len(), 0);
     }
@@ -293,7 +297,7 @@ mod refresh_tests {
         let (_dir, contest) = temp_contest();
         let mut statement = statement_with_samples(1);
         statement.task = "abc351_ex".to_owned();
-        materialize_problem(&contest, &statement, "ex", None).expect("materialize");
+        materialize_problem(&contest, &statement, "ex", "rs", None).expect("materialize");
         assert!(!contest.dir.join("src/ex.rs").exists());
         assert!(contest.dir.join("cases/ex/problem.json").is_file());
     }

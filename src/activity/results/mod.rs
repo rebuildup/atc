@@ -20,7 +20,7 @@ use crate::workspace::ProblemRef;
 
 mod provenance;
 use provenance::TestProvenance;
-pub(crate) use provenance::{TestAttempt, TestStatus, submission_test_status};
+pub(crate) use provenance::{TestAttempt, TestStatus, env_identity, submission_test_status};
 
 /// Submission history kept per problem.
 const SUBMIT_CAP: usize = 10;
@@ -164,7 +164,8 @@ pub(crate) fn record_test(
                 ..ProblemResults::default()
             });
         let cases = by_key.remove(&key).unwrap_or_default();
-        let Some(provenance) = attempt.finish(&cases, results.test.as_ref()) else {
+        let env_now = env_identity(project, problem);
+        let Some(provenance) = attempt.finish(&cases, results.test.as_ref(), env_now) else {
             continue;
         };
         let cases = cases

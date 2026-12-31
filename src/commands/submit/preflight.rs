@@ -18,6 +18,8 @@ pub(crate) struct SubmitPlan {
     pub problem: ProblemRef,
     pub language: LanguageOption,
     pub requested_language: String,
+    /// Workspace runtime that produced this plan (design doc §0.4).
+    pub runtime: crate::workspace::runtime::Runtime,
     pub test: TestStatus,
     pub warn_on_test: bool,
     /// The official form requires browser authentication, so the
@@ -37,19 +39,31 @@ impl fmt::Debug for SubmitPlan {
 }
 
 pub(crate) const TOOLCHAIN_STATUS: &str = "Local compiler parity with AtCoder is unverified";
+pub(crate) const TOOLCHAIN_STATUS_PYTHON: &str =
+    "Local interpreter parity with AtCoder is unverified";
 
 impl SubmitPlan {
     pub(crate) fn confirmation_changed(&self, root: &WorkspaceRoot) -> bool {
         self.verify_source().is_err() || self.current_test_status(root) != self.test
     }
 
+    /// Parity disclaimer matching the plan's runtime family.
+    pub(crate) fn parity_status(&self) -> &'static str {
+        if self.runtime.family() == crate::workspace::runtime::Family::Python {
+            TOOLCHAIN_STATUS_PYTHON
+        } else {
+            TOOLCHAIN_STATUS
+        }
+    }
+
     pub(super) fn description(&self) -> String {
         let mut text = format!(
-            "submit target: {} · {} · {} (ID {}). {TOOLCHAIN_STATUS}",
+            "submit target: {} · {} · {} (ID {}). {}",
             self.problem.key(),
             self.problem.source_path().display(),
             self.language.name,
             self.language.id,
+            self.parity_status(),
         );
         if self.requires_browser {
             text.push_str(
@@ -77,7 +91,7 @@ impl SubmitPlan {
     pub(super) fn check_language(&self, actual: &LanguageOption) -> Result<()> {
         if self.language != *actual {
             return Err(not_sent(AppError::usage(format!(
-                "official Rust option changed from {} (ID {}) to {} (ID {}); reopen submit to review it",
+                "official language option changed from {} (ID {}) to {} (ID {}); reopen submit to review it",
                 self.language.name, self.language.id, actual.name, actual.id
             ))));
         }
@@ -113,7 +127,11 @@ impl SubmitPlan {
 
 pub(super) fn read_source(problem: &ProblemRef) -> Result<String> {
     problem.verify_files().map_err(not_sent)?;
-    crate::commands::doctor::check_rust_override(&problem.package).map_err(not_sent)?;
+    if crate::workspace::package_family(&problem.package)
+        != Some(crate::workspace::runtime::Family::Python)
+    {
+        crate::commands::doctor::check_rust_override(&problem.package).map_err(not_sent)?;
+    }
     if read_problem(&problem.cases_dir()).map_err(not_sent)? != *problem {
         return Err(not_sent(AppError::usage(
             "local problem metadata changed; select the problem again",
@@ -123,12 +141,16 @@ pub(super) fn read_source(problem: &ProblemRef) -> Result<String> {
     fs::read_to_string(&path).map_err(|err| not_sent(io(&path, err)))
 }
 
-pub(super) fn fetch_form(client: &Client, problem: &ProblemRef) -> Result<SubmitForm> {
+pub(super) fn fetch_form(
+    client: &Client,
+    problem: &ProblemRef,
+    runtime: crate::workspace::runtime::Runtime,
+) -> Result<SubmitForm> {
     client
         .ensure_authenticated()
-        .map_err(|err| manual_recovery(problem, err, None))?;
+        .map_err(|err| manual_recovery(problem, err, None, runtime))?;
     crate::atcoder::submit_form(client, problem.contest(), problem.task())
-        .map_err(|err| manual_recovery(problem, err, None))
+        .map_err(|err| manual_recovery(problem, err, None, runtime))
 }
 
 pub(super) fn plan_for_form(
@@ -141,14 +163,19 @@ pub(super) fn plan_for_form(
 ) -> Result<SubmitPlan> {
     crate::atcoder::verify_form_target(form, problem.contest(), problem.task())
         .map_err(not_sent)?;
-    let language = crate::atcoder::resolve_language(form, requested_language)
-        .map_err(not_sent)?
-        .clone();
+    let language = crate::atcoder::resolve_language_for(
+        form,
+        requested_language,
+        crate::workspace::runtime::resolve(root).map_err(not_sent)?,
+    )
+    .map_err(not_sent)?
+    .clone();
     let test = submission_test_status(root, &problem, &source);
     Ok(SubmitPlan {
         problem,
         source,
         language,
+        runtime: crate::workspace::runtime::resolve(root).map_err(not_sent)?,
         requested_language: requested_language.to_owned(),
         test,
         warn_on_test,
@@ -162,7 +189,8 @@ pub(crate) fn prepare_confirmation(
     target: &ProblemRef,
     requested_language: &str,
 ) -> Result<SubmitPlan> {
-    crate::atcoder::validate_rust_request(requested_language).map_err(not_sent)?;
+    let runtime = crate::workspace::runtime::resolve(root).map_err(not_sent)?;
+    crate::atcoder::validate_request(requested_language, runtime).map_err(not_sent)?;
     let problem = select_problem(scope, Some(&target.key())).map_err(not_sent)?;
     if &problem != target {
         return Err(not_sent(AppError::usage(
@@ -171,7 +199,7 @@ pub(crate) fn prepare_confirmation(
     }
     let source = read_source(&problem)?;
     let client = Client::new(root.clone());
-    let form = fetch_form(&client, &problem)?;
+    let form = fetch_form(&client, &problem, runtime)?;
     let config = crate::config::load_config(root);
     let plan = plan_for_form(
         root,
@@ -196,6 +224,7 @@ pub(crate) fn plan_for_fixture(problem: ProblemRef, test: TestStatus) -> SubmitP
             name: "Rust (1.89.0)".to_owned(),
             id: "6900".to_owned(),
         },
+        runtime: crate::workspace::runtime::Runtime::Rust,
         requested_language: "rust".to_owned(),
         test,
         warn_on_test: true,

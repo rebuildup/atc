@@ -1,31 +1,38 @@
 //! Workspace layout: atc root discovery, contest packages, and
-//! problem entries (design doc §5).
+//! problem entries (design doc §5, §0).
 //!
 //! An atc root is either a user-owned **collection** directory or a
-//! standalone **contest project**. Contest projects are independent
-//! Rust packages (`<root>/<contest>/Cargo.toml` + explicit `[[bin]]`
-//! targets); each problem is identified by `<contest>/cases/<label>/`
-//! (`problem.json` + sample/user cases) and `<contest>/src/<label>.rs`
-//! (the solution source the `[[bin]]` target points at). Scope
-//! resolution and selector matching live in [`scope`]; manifest edits
-//! in [`manifest`]; problem materialization in [`materialize`].
+//! standalone **contest project**. Contest projects hold one
+//! directory per problem — `cases/<label>/` (`problem.json` +
+//! sample/user cases) plus `src/<label>.<ext>` — and the root's
+//! runtime ([`crate::workspace::runtime`]) selects the source family: Rust
+//! packages are independent Cargo packages (`Cargo.toml` +
+//! `src/<label>.rs`), Python/PyPy packages are Cargo-free
+//! (`src/<label>.py`). Scope resolution and selector matching live
+//! in [`scope`]; manifest edits in [`manifest`]; problem
+//! materialization in [`materialize`].
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::error::{AppError, Result, io};
 use crate::state::WorkspaceRoot;
+use crate::workspace::runtime::{Family, Runtime};
 
 pub mod boundary;
 pub(crate) mod cargo_config;
+mod family;
 pub mod manifest;
 pub mod materialize;
 pub mod order;
 mod problem;
+pub(crate) mod python;
+pub mod runtime;
 pub mod scope;
 pub(crate) mod template;
 
 pub use boundary::is_legacy_layout;
+pub use family::{check_source_family, is_contest_package, package_families, package_family};
 pub(crate) use order::compare_case_inputs;
 pub use problem::{ProblemInfo, ProblemRef, canonical_problem_url};
 pub use scope::{Scope, ScopeKind, find_root, require_root, scope_here};
@@ -116,21 +123,6 @@ impl ContestProject {
             .first()
             .map_or_else(|| self.name.clone(), |p| p.info.contest.clone()))
     }
-}
-
-/// `true` when `dir` is a contest package: it has a `Cargo.toml` and
-/// at least one joined problem — `cases/<label>/problem.json` in the
-/// current layout, or a top-level `<label>/problem.json` left by the
-/// replaced v2.0.0 layout (design doc §5.3). Counting the previous
-/// layout here keeps old packages visible to the index so
-/// [`list_problems`] can refuse them with migration guidance instead
-/// of silently hiding them. A bare `Cargo.toml` (e.g. a fresh
-/// `atc init` root that also happens to be a Rust project) does not
-/// qualify.
-#[must_use]
-pub fn is_contest_package(dir: &Path) -> bool {
-    dir.join("Cargo.toml").is_file()
-        && (problem_dirs(dir).next().is_some() || !previous_layout_problem_dirs(dir).is_empty())
 }
 
 /// `true` when `dir` is a problem case directory: a direct child of
@@ -369,6 +361,7 @@ pub fn list_all_problems(root: &WorkspaceRoot) -> Result<Vec<ProblemRef>> {
             all.push(problem);
         }
     }
+    check_source_family(root, &all)?;
     Ok(all)
 }
 
@@ -405,9 +398,12 @@ pub fn normalize_label(raw: &str) -> Result<String> {
     Ok(out)
 }
 
-/// `atc init [dir]`: creates `.atc/` auxiliary state at `dir`. No
-/// `Cargo.toml`, `src/`, or `cases/` is generated — contest packages
-/// are created by `atc join` (design doc §5.5).
+/// `atc init [dir]`: creates `.atc/` auxiliary state at `dir` for the
+/// given [`Runtime`]. No `Cargo.toml`, `src/`, or `cases/` is
+/// generated — contest packages are created by `atc join` (design
+/// doc §5.5). Rust runtimes also get `.atc/template.rs` and the
+/// pinned `.atc/rust.toml`; Python runtimes get `.atc/template.py`
+/// and no Rust settings (design doc §0.2).
 ///
 /// Fails when an ancestor of `dir` already owns `.atc/` (the directory
 /// is inside an existing atc workspace). Initializing the same
@@ -416,7 +412,7 @@ pub fn normalize_label(raw: &str) -> Result<String> {
 /// # Errors
 ///
 /// Existing ancestor workspace, or I/O failures.
-pub fn init_project(dir: &Path) -> Result<InitOutcome> {
+pub fn init_project(dir: &Path, runtime: Runtime) -> Result<InitOutcome> {
     let root = dir.to_path_buf();
     let atc_dir = root.join(crate::state::ATC_DIR_NAME);
     boundary::reject_symlinked_components(&root, &atc_dir)?;
@@ -443,8 +439,10 @@ pub fn init_project(dir: &Path) -> Result<InitOutcome> {
     if !gitignore.exists() {
         fs::write(&gitignore, ATC_GITIGNORE).map_err(|e| io(&gitignore, e))?;
     }
-    template::initialize(&project)?;
-    crate::rust_env::initialize(&project)?;
+    template::initialize(&project, runtime)?;
+    if runtime.family() == Family::Rust {
+        crate::rust_env::initialize(&project)?;
+    }
     Ok(InitOutcome { root, created })
 }
 

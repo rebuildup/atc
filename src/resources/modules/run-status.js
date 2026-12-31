@@ -159,9 +159,9 @@
                 const cases = Array.isArray(test.cases) ? test.cases : [];
                 const pass = cases.filter((c) => c && c.pass === true).length;
                 parts.push(
-                    test.all_pass
+                    test.all_pass && testFresh(test)
                         ? `サンプル全通過${cases.length ? `（${pass}/${cases.length}）` : ''}`
-                        : `サンプル ${pass}/${cases.length} 通過`
+                        : `サンプル ${pass}/${cases.length} 通過${testNote(test)}`
                 );
             }
             const submits = Array.isArray(r.submits) ? r.submits : [];
@@ -239,9 +239,9 @@
                     el(
                         'div',
                         'atc-rs-line',
-                        test.all_pass
+                        test.all_pass && testFresh(test)
                             ? `全 ${cases.length} 件通過`
-                            : `通過 ${cases.filter((c) => c && c.pass === true).length}/${cases.length} 件`
+                            : `通過 ${cases.filter((c) => c && c.pass === true).length}/${cases.length} 件${testNote(test)}`
                     )
                 );
                 for (const c of cases.slice(0, 20)) {
@@ -409,7 +409,7 @@
                 r && r.test && Array.isArray(r.test.cases) ? r.test.cases : [];
             const testSig =
                 r && r.test
-                    ? `${r.test.all_pass}:${cases
+                    ? `${r.test.all_pass}:${r.test.status || ''}:${cases
                           .map(
                               (c) =>
                                   `${c.case}:${c.verdict}:${c.pass}:${c.elapsed_ms ?? ''}`
@@ -505,3 +505,17 @@
         accountLabel,
     };
 })();
+// A stored `all_pass` is only a current claim when the projected
+// status is fresh (`full`/`partial`/`failed`); `stale` and
+// `unverified` results — and legacy files without provenance —
+// must never read as a live PASS (#957).
+function testFresh(test) {
+    return test.status !== 'stale' && test.status !== 'unverified';
+}
+
+function testNote(test) {
+    if (test.status === 'stale') return '（結果が古い可能性）';
+    if (test.status === 'unverified') return '（未検証）';
+    return '';
+}
+

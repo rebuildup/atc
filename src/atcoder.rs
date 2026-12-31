@@ -16,6 +16,7 @@ use crate::parse::submit::{
     LanguageOption, StatusClass, SubmissionRow, SubmitForm, classify_status_html,
     parse_my_submissions, parse_submit_form,
 };
+use crate::workspace::runtime::{Family, Runtime};
 use serde_json::Value;
 
 /// `GET /contests/{contest}/tasks` → task list.
@@ -243,25 +244,43 @@ pub(crate) fn validate_rust_request(query: &str) -> Result<()> {
     }
 }
 
-/// Accept an exact official display name or a single versioned Rust option.
-pub fn resolve_language<'a>(form: &'a SubmitForm, query: &str) -> Result<&'a LanguageOption> {
-    validate_rust_request(query)?;
+/// Resolves the official language option for the workspace runtime
+/// (design doc §0.4). Rust keeps the strict versioned matching; the
+/// Python family resolves the unique versioned option of the
+/// runtime's implementation — `python` means `CPython` only, `pypy`
+/// `PyPy` only — by exact display name or keyword, never by partial
+/// match (Codon and other backends cannot be selected by guess).
+pub fn resolve_language_for<'a>(
+    form: &'a SubmitForm,
+    query: &str,
+    runtime: Runtime,
+) -> Result<&'a LanguageOption> {
+    validate_request(query, runtime)?;
     let query = normalize_language(query);
     let mut matches = form.languages.iter().filter(|option| {
         let name = normalize_language(&option.name);
         !option.name.chars().any(char::is_control)
-            && rust_with_version(&name)
-            && (query == "rust" || name == query)
+            && match runtime.family() {
+                Family::Rust => rust_with_version(&name) && (query == "rust" || name == query),
+                Family::Python => {
+                    python_impl(&name) == Some(python_impl_name(runtime))
+                        && (query == runtime.as_str() || name == query)
+                }
+            }
     });
+    let kind = match runtime.family() {
+        Family::Rust => "Rust",
+        Family::Python => "Python",
+    };
     let Some(language) = matches.next() else {
-        return Err(AppError::usage(
-            "no matching versioned Rust option on the official form",
-        ));
+        return Err(AppError::usage(format!(
+            "no matching versioned {kind} option on the official form"
+        )));
     };
     if matches.next().is_some() {
-        return Err(AppError::usage(
-            "ambiguous Rust options on the official form; specify the exact Rust name and version",
-        ));
+        return Err(AppError::usage(format!(
+            "ambiguous {kind} options on the official form; specify the exact {kind} name and version"
+        )));
     }
     if !language
         .id
@@ -274,11 +293,82 @@ pub fn resolve_language<'a>(form: &'a SubmitForm, query: &str) -> Result<&'a Lan
             .count()
             != 1
     {
-        return Err(AppError::usage(
-            "official Rust option has an invalid or shared language ID",
-        ));
+        return Err(AppError::usage(format!(
+            "official {kind} option has an invalid or shared language ID"
+        )));
     }
     Ok(language)
+}
+
+/// Request validation for the workspace runtime's language family
+/// (design doc §0.4): the keyword (`rust`/`python`/`pypy`) or an
+/// exact official display name of that family; anything else is
+/// refused before the form is even fetched.
+pub(crate) fn validate_request(query: &str, runtime: Runtime) -> Result<()> {
+    match runtime.family() {
+        Family::Rust => validate_rust_request(query),
+        Family::Python => {
+            let query = normalize_language(query);
+            let expected = python_impl_name(runtime);
+            if query == runtime.as_str() || python_impl(&query) == Some(expected) {
+                Ok(())
+            } else {
+                Err(AppError::usage(format!(
+                    "submission uses a .py source; use `--language {}` or an exact official {} name",
+                    runtime.as_str(),
+                    match runtime {
+                        Runtime::Python => "CPython",
+                        Runtime::Pypy => "PyPy",
+                        Runtime::Rust => unreachable!(),
+                    }
+                )))
+            }
+        }
+    }
+}
+
+/// `sys.implementation`-level identity of a Python runtime.
+fn python_impl_name(runtime: Runtime) -> &'static str {
+    match runtime {
+        Runtime::Python => "cpython",
+        Runtime::Pypy => "pypy",
+        Runtime::Rust => unreachable!("rust is not a python runtime"),
+    }
+}
+
+/// Classifies an official language display name into its Python
+/// implementation. Recognized spellings: `Python (CPython
+/// 3.13.7)`, `Python (PyPy 3.11-v7.3.20)`, `PyPy (...)`, and the
+/// legacy bare-version `Python (3.13.7)` (`CPython`). Any other
+/// implementation label — `Codon` included — yields `None`, so a
+/// foreign backend can never be selected by partial match or
+/// attributed to CPython/PyPy. Only versioned names qualify.
+fn python_impl(name: &str) -> Option<&'static str> {
+    let name = normalize_language(name);
+    let versioned = |inner: &str| !inner.is_empty() && inner.chars().any(|c| c.is_ascii_digit());
+    if let Some(inner) = name
+        .strip_prefix("pypy (")
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        return versioned(inner).then_some("pypy");
+    }
+    let inner = name
+        .strip_prefix("python (")
+        .and_then(|rest| rest.strip_suffix(')'))?;
+    if !versioned(inner) {
+        return None;
+    }
+    let inner = inner.trim_start();
+    if inner.starts_with("pypy") {
+        return Some("pypy");
+    }
+    if inner.starts_with("cpython") {
+        return Some("cpython");
+    }
+    if inner.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+        return Some("cpython");
+    }
+    None
 }
 
 fn normalize_language(name: &str) -> String {

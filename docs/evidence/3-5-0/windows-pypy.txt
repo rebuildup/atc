@@ -1,0 +1,25 @@
+﻿warn scope      browser extension: unverified; submission readiness: unverified
+warn binary     atc 3.5.0: C:\Users\rebui\atc-verify\target\release\atc.exe (not directly on PATH); mise shim in PATH (selected version unverified): C:\Users\rebui\AppData\Local\mise\shims\atc.exe
+ok   cargo      not applicable to the `python` runtime
+ok   rustc      not applicable to the `python` runtime
+ok   browser    default browser
+ok   project    C:\Users\rebui\verify-350f-pypy
+ok   workspace  1 contest package(s)
+ok   config     C:\Users\rebui\verify-350f-pypy\.atc\config.json
+warn session    not logged in (run `atc login`)
+ok   bridge     127.0.0.1:41000 configured
+warn extension  not exported (run `atc extension`)
+ok   state-dir  C:\Users\rebui\verify-350f-pypy\.atc writable
+ok   python-runtime PyPy 3.11.13 via C:/Users/rebui/pypy-official/pypy3.11-v7.3.20-win64/pypy3.exe selected by `C:/Users/rebui/pypy-official/pypy3.11-v7.3.20-win64/pypy3.exe` (official reference PyPy 3.11-v7.3.20); PyPy 7.3.20 (official 7.3.20)
+ok   network    https://atcoder.jp
+doctor: all required checks passed
+=== atc test ===
+PASS abc350/abc350_a  case 1 (sample_1.in)  186ms
+PASS abc350/abc350_a  case 2 (sample_2.in)  180ms
+PASS abc350/abc350_a  case 3 (sample_3.in)  191ms
+3 passed, 0 failed
+build 161 ms ﾂｷ run 214 ms ﾂｷ total 1069 ms
+=== pypy version ===
+Python 3.11.13 (413c9b7f57f5, Jul 03 2025, 18:04:37)
+[PyPy 7.3.20 with MSC v.1941 64 bit (AMD64)]
+

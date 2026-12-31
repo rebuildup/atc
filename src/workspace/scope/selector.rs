@@ -9,7 +9,7 @@ use super::super::{ContestProject, ProblemRef};
 ///
 /// Forms, in order:
 ///
-/// 1. `src/<label>.rs` / `<contest>/src/<label>.rs` — solution
+/// 1. `src/<label>.<ext>` / `<contest>/src/<label>.<ext>` — solution
 ///    source paths (scope-relative or collection-qualified).
 /// 2. `contest/label` — package directory + case label.
 /// 3. `contest/task` — the compound official identity
@@ -96,22 +96,24 @@ pub(super) fn resolve(
     }
 }
 
-/// Source-path selectors: `src/<label>.rs` resolves by label inside
-/// the scope's universe (a contest/problem scope is already narrowed
-/// to one package; at collection scope several contests may offer
-/// the same label — ambiguity rules match the bare-label form), and
-/// `<contest>/src/<label>.rs` additionally pins the package. Returns
-/// `Ok(None)` for selectors that are not source paths so the other
-/// forms can try.
+/// Source-path selectors: `src/<label>.<ext>` resolves by label
+/// inside the scope's universe (a contest/problem scope is already
+/// narrowed to one package; at collection scope several contests may
+/// offer the same label — ambiguity rules match the bare-label
+/// form), and `<contest>/src/<label>.<ext>` additionally pins the
+/// package. `.rs` and `.py` are both accepted — the workspace
+/// runtime keeps a single source family, so the extension never
+/// changes identity (design doc §0.2). Returns `Ok(None)` for
+/// selectors that are not source paths so the other forms can try.
 fn resolve_source_selector(
     contests: &[(ContestProject, Vec<ProblemRef>)],
     selector: &str,
 ) -> Result<Option<Vec<ProblemRef>>> {
     let trimmed = selector.trim_start_matches("./");
-    let is_rs = trimmed
+    let ext = trimmed
         .get(trimmed.len().saturating_sub(3)..)
-        .is_some_and(|suffix| suffix.eq_ignore_ascii_case(".rs"));
-    if !is_rs {
+        .filter(|suffix| suffix.eq_ignore_ascii_case(".rs") || suffix.eq_ignore_ascii_case(".py"));
+    if ext.is_none() {
         return Ok(None);
     }
     let path = &trimmed[..trimmed.len() - 3];

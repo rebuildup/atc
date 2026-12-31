@@ -37,7 +37,7 @@ fn package(root: &Path, name: &str, problems: &[(&str, &str)]) {
 
 fn root_with(contests: &[(&str, &[(&str, &str)])]) -> (tempfile::TempDir, WorkspaceRoot) {
     let dir = tempfile::tempdir().expect("tempdir");
-    init_project(dir.path()).expect("init");
+    init_project(dir.path(), crate::workspace::runtime::Runtime::Rust).expect("init");
     for (name, problems) in contests {
         package(dir.path(), name, problems);
     }
@@ -65,7 +65,7 @@ fn legacy_state_dir_is_not_a_root() {
     let dir = tempfile::tempdir().expect("tempdir");
     fs::create_dir_all(dir.path().join(".ac")).expect("mkdir .ac");
     assert!(find_root(dir.path()).is_none());
-    let outcome = init_project(dir.path()).expect("init");
+    let outcome = init_project(dir.path(), crate::workspace::runtime::Runtime::Rust).expect("init");
     assert!(outcome.created);
     assert!(dir.path().join(".atc").is_dir());
     assert!(dir.path().join(".ac").is_dir());
@@ -116,7 +116,7 @@ fn standalone_root_is_its_own_contest() {
     )
     .expect("write manifest");
     write_problem(&dir.path().join("cases/a"), "abc350", "abc350_a", "a");
-    init_project(dir.path()).expect("init");
+    init_project(dir.path(), crate::workspace::runtime::Runtime::Rust).expect("init");
     let root = WorkspaceRoot {
         root: dir.path().to_path_buf(),
         atc_dir: dir.path().join(".atc"),
@@ -179,7 +179,7 @@ fn key_selector_covers_renamed_standalone_package() {
     // The directory name differs from the official contest id; the
     // `contest/task` key still resolves through problem.json.
     write_problem(&dir.path().join("cases/a"), "abc350", "abc350_a", "a");
-    init_project(dir.path()).expect("init");
+    init_project(dir.path(), crate::workspace::runtime::Runtime::Rust).expect("init");
     let root = WorkspaceRoot {
         root: dir.path().to_path_buf(),
         atc_dir: dir.path().join(".atc"),
@@ -316,7 +316,7 @@ fn invalid_problem_metadata_errors_instead_of_widening() {
 #[test]
 fn linked_problem_dir_and_metadata_error_instead_of_widening() {
     let dir = tempfile::tempdir().expect("tempdir");
-    init_project(dir.path()).expect("init");
+    init_project(dir.path(), crate::workspace::runtime::Runtime::Rust).expect("init");
     let root = WorkspaceRoot {
         root: dir.path().to_path_buf(),
         atc_dir: dir.path().join(".atc"),
@@ -345,7 +345,7 @@ fn linked_problem_dir_and_metadata_error_instead_of_widening() {
 #[test]
 fn symlinked_contest_dir_errors_instead_of_collection_scope() {
     let dir = tempfile::tempdir().expect("tempdir");
-    init_project(dir.path()).expect("init");
+    init_project(dir.path(), crate::workspace::runtime::Runtime::Rust).expect("init");
     let root = WorkspaceRoot {
         root: dir.path().to_path_buf(),
         atc_dir: dir.path().join(".atc"),
