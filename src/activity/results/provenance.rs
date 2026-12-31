@@ -306,7 +306,7 @@ pub(crate) fn env_identity_for(project: &WorkspaceRoot, runtime: Runtime) -> Opt
 /// Interpreter identity bound into Python test fingerprints
 /// (design doc §0.4) under the problem's *resolved* variant;
 /// `None` for Rust-family variants and unresolvable variants.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn env_identity(project: &WorkspaceRoot, problem: &ProblemRef) -> Option<String> {
     let runtime = variant_runtime(project, problem)?;
     env_identity_for(project, runtime)

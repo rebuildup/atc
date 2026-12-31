@@ -20,7 +20,7 @@ use crate::workspace::ProblemRef;
 
 mod provenance;
 use provenance::TestProvenance;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) use provenance::env_identity;
 pub(crate) use provenance::{TestAttempt, TestStatus, env_identity_for, submission_test_status};
 
