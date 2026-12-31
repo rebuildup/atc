@@ -297,17 +297,22 @@ pub fn select_problems(scope: &Scope, selector: Option<&str>) -> Result<Vec<Sele
         None => default_problems(scope)?,
         Some(selector) => selector::resolve(&universe(scope)?, selector.trim())?,
     };
-    // An explicit `@<runtime>` is a recorded choice, not a
-    // per-invocation hint: persist it so bare `test`/`submit` keep
-    // resolving the same variant (design doc §0.1). The file is
-    // local state; a write failure surfaces rather than silently
-    // dropping the user's selection.
-    for item in &selected {
-        if let Some(runtime) = item.request.explicit {
-            crate::workspace::variant::selections::set(&scope.root, &item.problem.key(), runtime)?;
-        }
-    }
     Ok(selected)
+}
+
+/// Records the explicit variant of a single, explicitly selected
+/// problem in `.atc/selections.json` (design doc §0.1 rule 1).
+/// Bulk selections and read-only commands never call this — saved
+/// selections are never bulk-rewritten.
+///
+/// # Errors
+///
+/// Selection persistence failures.
+pub fn persist_selection(root: &WorkspaceRoot, item: &SelectedProblem) -> Result<()> {
+    if let Some(runtime) = item.request.explicit {
+        crate::workspace::variant::selections::set(root, &item.problem.key(), runtime)?;
+    }
+    Ok(())
 }
 
 /// Applies a `--runtime` restriction (design doc §0.1 rule 1,

@@ -159,13 +159,6 @@ pub fn list(
     let mut selected = select_problems(&scope, problem)?;
     if let Some(runtime) = runtime {
         crate::workspace::scope::restrict_runtime(&mut selected, runtime)?;
-        if problem.is_some() && selected.len() == 1 {
-            crate::workspace::variant::selections::set(
-                &scope.root,
-                &selected[0].problem.key(),
-                runtime,
-            )?;
-        }
     }
     let mut targets = Vec::new();
     let mut skipped = Vec::new();
@@ -346,13 +339,12 @@ fn select_targets(
     // filter — saved selections are never bulk-rewritten.
     if let Some(runtime) = request.runtime {
         crate::workspace::scope::restrict_runtime(&mut selected, runtime)?;
-        if request.problem.is_some() && selected.len() == 1 {
-            crate::workspace::variant::selections::set(
-                &scope.root,
-                &selected[0].problem.key(),
-                runtime,
-            )?;
-        }
+    }
+    // A single explicitly named problem records its variant choice
+    // (`@<runtime>` or `--runtime`) in `selections.json`; bare and
+    // multi runs only filter (design doc §0.1 rule 1, §0.3).
+    if request.problem.is_some() && selected.len() == 1 {
+        crate::workspace::scope::persist_selection(&scope.root, &selected[0])?;
     }
     if request.problem.is_some() {
         return selected

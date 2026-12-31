@@ -386,4 +386,37 @@ fn sweep_removes_stale_tmp_orphans_recursively() {
     assert!(orphan_a.exists());
 }
 
+#[test]
+fn status_with_runtime_never_borrows_another_variants_pass() {
+    let (_dir, project) = temp_project();
+    let a = test_inputs(&project, "abc351", "abc351_a", 1);
+    let source = "fn main() {}";
+    record_test(
+        &project,
+        &[case(&a, Verdict::Pass, true)],
+        &[TestAttempt::begin(&a, None)],
+    )
+    .unwrap();
+    let saved = read_results(&project, a.contest(), a.task())
+        .unwrap()
+        .test
+        .unwrap();
+    assert_eq!(saved.status(&project, &a, Some(source)), TestStatus::Full);
+    // A pinned different variant fails closed to Stale — a Rust
+    // PASS is never evidence for the Python/PyPy variant (§0.4).
+    for runtime in [
+        crate::workspace::runtime::Runtime::Python,
+        crate::workspace::runtime::Runtime::Pypy,
+    ] {
+        assert_eq!(
+            saved.status_with_runtime(&project, &a, Some(source), runtime),
+            TestStatus::Stale
+        );
+        assert_eq!(
+            submission_test_status_for(&project, &a, source, runtime),
+            TestStatus::Stale
+        );
+    }
+}
+
 mod extra;

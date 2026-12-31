@@ -312,10 +312,14 @@ pub(crate) fn env_identity(project: &WorkspaceRoot, problem: &ProblemRef) -> Opt
     env_identity_for(project, runtime)
 }
 
-pub(crate) fn submission_test_status(
+/// Result status for an explicitly pinned variant `runtime` — the
+/// submit plan's runtime, never a re-resolution that could disagree
+/// with the plan (design doc §0.4).
+pub(crate) fn submission_test_status_for(
     project: &WorkspaceRoot,
     problem: &ProblemRef,
     source: &str,
+    runtime: Runtime,
 ) -> TestStatus {
     let Some(result) = read_results(project, problem.contest(), problem.task())
         .filter(|result| result.problem == problem.key())
@@ -323,7 +327,19 @@ pub(crate) fn submission_test_status(
     else {
         return TestStatus::Unverified;
     };
-    result.status(project, problem, Some(source))
+    result.status_with_runtime(project, problem, Some(source), runtime)
+}
+
+#[cfg(test)]
+pub(crate) fn submission_test_status(
+    project: &WorkspaceRoot,
+    problem: &ProblemRef,
+    source: &str,
+) -> TestStatus {
+    let Some(runtime) = variant_runtime(project, problem) else {
+        return TestStatus::Unverified;
+    };
+    submission_test_status_for(project, problem, source, runtime)
 }
 
 impl TestResultFile {
@@ -333,10 +349,32 @@ impl TestResultFile {
         problem: &ProblemRef,
         source: Option<&str>,
     ) -> TestStatus {
+        self.status_inner(project, problem, source, variant_runtime(project, problem))
+    }
+
+    /// Status under an explicit variant runtime (submit plan path);
+    /// a stored result from another variant fails the fingerprint
+    /// check and reports `Stale`, never `Full`.
+    pub(crate) fn status_with_runtime(
+        &self,
+        project: &WorkspaceRoot,
+        problem: &ProblemRef,
+        source: Option<&str>,
+        runtime: Runtime,
+    ) -> TestStatus {
+        self.status_inner(project, problem, source, Some(runtime))
+    }
+
+    fn status_inner(
+        &self,
+        project: &WorkspaceRoot,
+        problem: &ProblemRef,
+        source: Option<&str>,
+        runtime: Option<Runtime>,
+    ) -> TestStatus {
         let Some(provenance) = &self.provenance else {
             return TestStatus::Unverified;
         };
-        let runtime = variant_runtime(project, problem);
         let env = runtime.and_then(|runtime| env_identity_for(project, runtime));
         if let (Some(runtime), Some(fingerprint)) = (runtime, &provenance.fingerprint)
             && !snapshot_with_env(problem, runtime, source, env.as_deref())

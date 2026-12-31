@@ -22,7 +22,11 @@ mod provenance;
 use provenance::TestProvenance;
 #[cfg(all(test, unix))]
 pub(crate) use provenance::env_identity;
-pub(crate) use provenance::{TestAttempt, TestStatus, env_identity_for, submission_test_status};
+#[cfg(test)]
+pub(crate) use provenance::submission_test_status;
+pub(crate) use provenance::{
+    TestAttempt, TestStatus, env_identity_for, submission_test_status_for,
+};
 
 /// Submission history kept per problem.
 const SUBMIT_CAP: usize = 10;

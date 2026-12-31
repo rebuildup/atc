@@ -121,13 +121,9 @@ pub(crate) fn prepare(
         // records the choice in `selections.json`.
         if let Some(flag) = runtime_flag {
             crate::workspace::scope::restrict_runtime(std::slice::from_mut(&mut selected), flag)?;
-            if selector.is_some() {
-                crate::workspace::variant::selections::set(
-                    &scope.root,
-                    &selected.problem.key(),
-                    flag,
-                )?;
-            }
+        }
+        if selector.is_some() {
+            crate::workspace::scope::persist_selection(&scope.root, &selected)?;
         }
         let runtime = selected.request.resolve(&scope.root, &selected.problem)?;
         let problem = selected.problem;

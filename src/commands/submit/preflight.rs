@@ -3,7 +3,7 @@
 use std::fmt;
 use std::fs;
 
-use crate::activity::results::{TestStatus, submission_test_status};
+use crate::activity::results::{TestStatus, submission_test_status_for};
 use crate::error::{AppError, Result, io};
 use crate::http::Client;
 use crate::parse::submit::{LanguageOption, SubmitForm};
@@ -123,7 +123,7 @@ impl SubmitPlan {
     }
 
     pub(super) fn current_test_status(&self, root: &WorkspaceRoot) -> TestStatus {
-        submission_test_status(root, &self.problem, &self.source)
+        submission_test_status_for(root, &self.problem, &self.source, self.runtime)
     }
 }
 
@@ -176,7 +176,7 @@ pub(super) fn plan_for_form(
     let language = crate::atcoder::resolve_language_for(form, requested_language, runtime)
         .map_err(not_sent)?
         .clone();
-    let test = submission_test_status(root, &problem, &source);
+    let test = submission_test_status_for(root, &problem, &source, runtime);
     Ok(SubmitPlan {
         problem,
         source,

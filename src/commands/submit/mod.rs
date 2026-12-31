@@ -242,10 +242,12 @@ fn verified_plan(
     if let Some(flag) = target.runtime {
         crate::workspace::scope::restrict_runtime(std::slice::from_mut(&mut selected), flag)
             .map_err(not_sent)?;
-        if target.problem.is_some() {
-            crate::workspace::variant::selections::set(root, &selected.problem.key(), flag)
-                .map_err(not_sent)?;
-        }
+    }
+    // An explicitly named problem records its variant choice —
+    // `@<runtime>` in the selector or `--runtime` — while the
+    // scope-default form only filters (§0.1 rule 1, §0.3).
+    if target.problem.is_some() {
+        crate::workspace::scope::persist_selection(root, &selected).map_err(not_sent)?;
     }
     let runtime = selected
         .request
