@@ -99,7 +99,7 @@ pub(crate) fn render_submit(
             format!("{} (ID {})", plan.language.name, plan.language.id),
             theme.primary(),
         ),
-        Line::styled(crate::commands::submit::TOOLCHAIN_STATUS, theme.muted()),
+        Line::styled(plan.parity_status(), theme.muted()),
     ];
     if plan.requires_browser {
         lines.push(Line::styled(

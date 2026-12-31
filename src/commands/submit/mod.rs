@@ -8,7 +8,7 @@ mod report;
 pub(crate) use handoff::PreparedHandoff;
 #[cfg(test)]
 pub(crate) use preflight::plan_for_fixture;
-pub(crate) use preflight::{SubmitPlan, TOOLCHAIN_STATUS, prepare_confirmation};
+pub(crate) use preflight::{SubmitPlan, prepare_confirmation};
 
 use report::{report_draft_conflict, report_prepared, report_submitted};
 
@@ -221,7 +221,7 @@ fn submit_solution_inner(
     }
     let client = Client::new(root.clone());
     phase("fetching submit form");
-    let form = preflight::fetch_form(&client, &problem)?;
+    let form = preflight::fetch_form(&client, &problem, runtime)?;
     let plan = preflight::plan_for_form(
         root,
         problem,
@@ -254,7 +254,7 @@ fn submit_solution_inner(
             }
         }
     }
-    require_direct_form(problem, &form, Some(&plan.language))?;
+    require_direct_form(problem, &form, Some(&plan.language), runtime)?;
     let route = "atc CLI direct POST".to_owned();
     crate::activity::publish_route(&route);
 
@@ -335,12 +335,10 @@ fn manual_recovery(
     problem: &ProblemRef,
     reason: AppError,
     verified_language: Option<&LanguageOption>,
+    runtime: crate::workspace::runtime::Runtime,
 ) -> AppError {
     let language = verified_language.map_or_else(
-        || match crate::workspace::package_family(&problem.package) {
-            Some(crate::workspace::runtime::Family::Python) => "Python".to_owned(),
-            _ => "Rust".to_owned(),
-        },
+        || runtime.label().to_owned(),
         |language| format!("{} (ID {})", language.name, language.id),
     );
     AppError::usage(format!(
@@ -355,12 +353,14 @@ fn require_direct_form(
     problem: &ProblemRef,
     form: &SubmitForm,
     language: Option<&LanguageOption>,
+    runtime: crate::workspace::runtime::Runtime,
 ) -> Result<()> {
     if form.requires_browser {
         return Err(manual_recovery(
             problem,
             AppError::usage("the official form requires browser authentication (Turnstile)"),
             language,
+            runtime,
         ));
     }
     Ok(())

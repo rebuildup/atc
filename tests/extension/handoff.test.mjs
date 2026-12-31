@@ -1180,6 +1180,26 @@ test('missing language option acks mismatch', async () => {
     assert.equal(page.textarea.value, '');
 });
 
+test('same language id with renamed display text acks mismatch', async () => {
+    // The option keeps the bound id but its label no longer matches
+    // the verified plan name exactly — a substring/superset label
+    // must not pass (#955).
+    const page = makePage({ languageName: 'Rust (1.89.0) (fork)' });
+    const h = makeHarness({ page });
+    await h.send(pairingMessage(), SUBMIT_SENDER);
+    assert.equal(h.calls.ack[0].result, 'mismatch');
+    assert.equal(page.textarea.value, '');
+});
+
+test('disabled language option acks mismatch', async () => {
+    const page = makePage({});
+    page.langSelect.options[1].disabled = true;
+    const h = makeHarness({ page });
+    await h.send(pairingMessage(), SUBMIT_SENDER);
+    assert.equal(h.calls.ack[0].result, 'mismatch');
+    assert.equal(page.textarea.value, '');
+});
+
 test('fixed-task form verifies the bound task', async () => {
     const page = makePage({ taskMode: 'input', source: '' });
     const h = makeHarness({ page });

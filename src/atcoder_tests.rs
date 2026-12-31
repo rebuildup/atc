@@ -54,28 +54,34 @@ fn wrong_task_action_missing_version_and_ambiguous_ids_are_rejected() {
 
 #[test]
 fn python_runtime_resolves_only_its_own_implementation() {
+    // Real official spellings (#955): CPython, PyPy, and Codon all
+    // share the `Python (` prefix, so the implementation label — not
+    // the prefix — decides the backend.
     let fixture = form(
         "abc351_a",
-        r#"<option value="8001">Python (3.13.7)</option>
+        r#"<option value="8001">Python (CPython 3.13.7)</option>
            <option value="8002">Python (PyPy 3.11-v7.3.20)</option>
-           <option value="8003">Codon (0.5.0)</option>"#,
+           <option value="8003">Python (Codon 0.19.3)</option>"#,
     );
     let cpython = resolve_language_for(&fixture, "python", Runtime::Python).expect("cpython");
-    assert_eq!(cpython.name, "Python (3.13.7)");
+    assert_eq!(cpython.name, "Python (CPython 3.13.7)");
     assert_eq!(cpython.id, "8001");
     // Exact official display name resolves identically.
     assert_eq!(
-        resolve_language_for(&fixture, "Python (3.13.7)", Runtime::Python).expect("exact"),
+        resolve_language_for(&fixture, "Python (CPython 3.13.7)", Runtime::Python).expect("exact"),
         cpython
     );
     // The PyPy runtime keyword selects only the PyPy option.
     let pypy = resolve_language_for(&fixture, "pypy", Runtime::Pypy).expect("pypy");
     assert_eq!(pypy.name, "Python (PyPy 3.11-v7.3.20)");
     assert_eq!(pypy.id, "8002");
-    // Cross-runtime keywords and foreign backends are refused.
+    // Cross-runtime keywords and foreign backends are refused —
+    // including an explicit Codon selection.
     assert!(resolve_language_for(&fixture, "pypy", Runtime::Python).is_err());
     assert!(resolve_language_for(&fixture, "python", Runtime::Pypy).is_err());
     assert!(resolve_language_for(&fixture, "Codon", Runtime::Python).is_err());
+    assert!(resolve_language_for(&fixture, "Python (Codon 0.19.3)", Runtime::Python).is_err());
+    assert!(resolve_language_for(&fixture, "Python (Codon 0.19.3)", Runtime::Pypy).is_err());
     // The keyword is case-insensitive like every other query.
     assert_eq!(
         resolve_language_for(&fixture, "Python", Runtime::Python).expect("keyword"),
@@ -84,16 +90,50 @@ fn python_runtime_resolves_only_its_own_implementation() {
 }
 
 #[test]
+fn python_impl_labels_and_legacy_spellings() {
+    // Codon alone on the form: no CPython/PyPy candidate exists.
+    let codon_only = form(
+        "abc351_a",
+        r#"<option value="8003">Python (Codon 0.19.3)</option>"#,
+    );
+    assert!(resolve_language_for(&codon_only, "python", Runtime::Python).is_err());
+    assert!(resolve_language_for(&codon_only, "pypy", Runtime::Pypy).is_err());
+
+    // Unknown or malformed implementation labels fail closed.
+    for bad in ["Python (GraalPy 3.11.0)", "Python (CPython beta)"] {
+        let fixture = form(
+            "abc351_a",
+            &format!(r#"<option value="8001">{bad}</option>"#),
+        );
+        assert!(
+            resolve_language_for(&fixture, "python", Runtime::Python).is_err(),
+            "{bad}"
+        );
+    }
+
+    // The legacy bare-version spelling is CPython (evidence: older
+    // official lists used `Python (3.x.y)` before implementation
+    // labels were added).
+    let legacy = form(
+        "abc351_a",
+        r#"<option value="8001">Python (3.13.7)</option>"#,
+    );
+    let resolved =
+        resolve_language_for(&legacy, "python", Runtime::Python).expect("legacy cpython");
+    assert_eq!(resolved.name, "Python (3.13.7)");
+}
+
+#[test]
 fn python_ambiguous_versions_and_bad_ids_are_rejected() {
     // Two enabled CPython options: the keyword is ambiguous and the
     // exact name still resolves.
     let fixture = form(
         "abc351_a",
-        r#"<option value="8001">Python (3.13.7)</option>
-           <option value="8004">Python (3.11.0)</option>"#,
+        r#"<option value="8001">Python (CPython 3.13.7)</option>
+           <option value="8004">Python (CPython 3.11.0)</option>"#,
     );
     assert!(resolve_language_for(&fixture, "python", Runtime::Python).is_err());
-    let exact = resolve_language_for(&fixture, "Python (3.11.0)", Runtime::Python)
+    let exact = resolve_language_for(&fixture, "Python (CPython 3.11.0)", Runtime::Python)
         .expect("exact older version");
     assert_eq!(exact.id, "8004");
 
@@ -101,9 +141,9 @@ fn python_ambiguous_versions_and_bad_ids_are_rejected() {
         // Unversioned name is not a candidate.
         r#"<option value="8001">Python</option>"#,
         // Shared language id.
-        r#"<option value="8001">Python (3.13.7)</option><option value="8001">Python (PyPy 3.11-v7.3.20)</option>"#,
+        r#"<option value="8001">Python (CPython 3.13.7)</option><option value="8001">Python (PyPy 3.11-v7.3.20)</option>"#,
         // Non-numeric id.
-        r#"<option value="x">Python (3.13.7)</option>"#,
+        r#"<option value="x">Python (CPython 3.13.7)</option>"#,
     ] {
         assert!(
             resolve_language_for(&form("abc351_a", options), "python", Runtime::Python).is_err(),

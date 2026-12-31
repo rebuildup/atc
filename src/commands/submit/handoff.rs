@@ -146,6 +146,7 @@ pub(crate) fn run(
                 "cannot reach the atc bridge for browser handoff ({err})"
             )),
             Some(&plan.language),
+            plan.runtime,
         )
     })?;
     let info = slot.info().clone();
@@ -157,6 +158,7 @@ pub(crate) fn run(
                  reload the extension, and retry",
             ),
             Some(&plan.language),
+            plan.runtime,
         ));
     }
     // Expected account: prefer a fresh `/settings` read (the session
@@ -184,7 +186,7 @@ pub(crate) fn run(
         &source_sha256,
         expected_account.as_deref(),
     )
-    .map_err(|err| handoff_setup_error(&plan.problem, &plan.language, err))?;
+    .map_err(|err| handoff_setup_error(&plan.problem, &plan.language, plan.runtime, err))?;
     let expires_ms = now_ms().saturating_add(FRAGMENT_TTL_MS);
     let handoff_url = browser::handoff_url(
         plan.problem.contest(),
@@ -208,6 +210,7 @@ pub(crate) fn run(
         PollError::Expired => handoff_setup_error(
             &plan.problem,
             &plan.language,
+            plan.runtime,
             "the handoff expired or the bridge restarted; run `atc submit` again".to_owned(),
         ),
         PollError::Timeout => manual_recovery(
@@ -218,10 +221,12 @@ pub(crate) fn run(
                      official submissions page shows whether anything was sent",
             ),
             Some(&plan.language),
+            plan.runtime,
         ),
         PollError::Transport(message) => handoff_setup_error(
             &plan.problem,
             &plan.language,
+            plan.runtime,
             format!("handoff status poll failed ({message})"),
         ),
     })?;
@@ -236,7 +241,12 @@ pub(crate) fn run(
         HandoffOutcome::DraftExists { draft_sha256 } => {
             Ok(HandoffResult::DraftConflict { draft_sha256 })
         }
-        other => Err(outcome_error(&plan.problem, &plan.language, other)),
+        other => Err(outcome_error(
+            &plan.problem,
+            &plan.language,
+            plan.runtime,
+            other,
+        )),
     }
 }
 
@@ -245,6 +255,7 @@ pub(crate) fn run(
 fn outcome_error(
     problem: &ProblemRef,
     language: &crate::parse::submit::LanguageOption,
+    runtime: crate::workspace::runtime::Runtime,
     outcome: HandoffOutcome,
 ) -> AppError {
     let reason = match outcome {
@@ -270,6 +281,7 @@ fn outcome_error(
         problem,
         AppError::usage(format!("browser handoff {reason}")),
         Some(language),
+        runtime,
     )
 }
 
@@ -278,9 +290,10 @@ fn outcome_error(
 fn handoff_setup_error(
     problem: &ProblemRef,
     language: &crate::parse::submit::LanguageOption,
+    runtime: crate::workspace::runtime::Runtime,
     reason: String,
 ) -> AppError {
-    manual_recovery(problem, AppError::env(reason), Some(language))
+    manual_recovery(problem, AppError::env(reason), Some(language), runtime)
 }
 
 /// Bridge round-trip helper: `(status, parsed body)`; transport

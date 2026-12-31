@@ -1707,11 +1707,11 @@ async function atcSubmitHandoffFill(payload) {
             return false;
         }
         const langMatches = Array.from(st.langSelect.options || []).filter(
-            (o) => o.value === payload.language_id
+            (o) => o.value === payload.language_id && !o.disabled
         );
         return (
             langMatches.length === 1 &&
-            norm(langMatches[0].text).includes(norm(payload.language_name))
+            norm(langMatches[0].text) === norm(payload.language_name)
         );
     }
 
