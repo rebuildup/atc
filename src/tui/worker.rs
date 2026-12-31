@@ -72,6 +72,11 @@ pub enum Job {
     Test {
         /// Problem selector.
         problem: Option<String>,
+        /// Variant pin for save-triggered jobs: tests exactly this
+        /// runtime's source *without* persisting a selection — the
+        /// saved file chooses the target, not the user's recorded
+        /// variant (design doc §0.6). `None` for manual `t`.
+        runtime: Option<crate::workspace::runtime::Runtime>,
     },
     /// Explicit preparation or a silent save-triggered prebuild.
     Prepare {
@@ -81,6 +86,8 @@ pub enum Job {
         dependencies_only: bool,
         /// Background prebuilds do not interrupt the editor workflow.
         quiet: bool,
+        /// Ephemeral variant pin, same contract as [`Job::Test`].
+        runtime: Option<crate::workspace::runtime::Runtime>,
     },
     /// Fetch submit details before the POST path.
     PrepareSubmit {
@@ -141,7 +148,7 @@ impl Job {
     #[must_use]
     pub fn label(&self) -> String {
         match self {
-            Self::Test { problem } => {
+            Self::Test { problem, .. } => {
                 format!("test {}", problem.as_deref().unwrap_or("all"))
             }
             Self::Prepare {

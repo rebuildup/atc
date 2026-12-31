@@ -43,6 +43,10 @@ pub enum Action {
     Get,
     /// Open the selected problem in the browser.
     Open,
+    /// Pick the selected problem's answer variant (`v`).
+    Variants,
+    /// Open the selected variant's source in the editor (`e`).
+    Edit,
     /// Open the join modal.
     Join,
     /// Open the contests switcher overlay.
@@ -113,6 +117,8 @@ pub fn items(state: &AppState) -> Vec<Item> {
         ("submit selected problem", "Workspace", "s", Action::Submit),
         ("refresh cases (get)", "Workspace", "r", Action::Get),
         ("open problem in browser", "Workspace", "o", Action::Open),
+        ("pick answer variant", "Workspace", "v", Action::Variants),
+        ("open source in editor", "Workspace", "e", Action::Edit),
         ("open standings", "Contest", "O", Action::OpenStandings),
         ("open editorial", "Contest", "-", Action::OpenEditorial),
         (
@@ -148,7 +154,13 @@ pub fn items(state: &AppState) -> Vec<Item> {
         if has_problem
             || !matches!(
                 action,
-                Action::Test | Action::Prepare | Action::Submit | Action::Get | Action::Open
+                Action::Test
+                    | Action::Prepare
+                    | Action::Submit
+                    | Action::Get
+                    | Action::Open
+                    | Action::Variants
+                    | Action::Edit
             )
         {
             out.push(Item {

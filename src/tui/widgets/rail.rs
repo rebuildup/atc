@@ -21,13 +21,16 @@ use crate::tui::theme::Theme;
 use crate::tui::widgets::{adaptive_slot, ago, elapsed_secs, live_pill, pill};
 use crate::workspace::ProblemRef;
 
-/// Renders the rail panel for the resolved breakpoint.
+/// Renders the rail panel for the resolved breakpoint. Variant
+/// badge hit rects `(rect, problem index)` are appended to `hits`
+/// for mouse dispatch (design doc §0.6).
 pub(crate) fn render(
     frame: &mut Frame,
     area: Rect,
     state: &AppState,
     theme: &Theme,
     bp: Breakpoint,
+    hits: &mut Vec<(Rect, usize)>,
 ) {
     if area.is_empty() {
         return;
@@ -80,14 +83,49 @@ pub(crate) fn render(
     }
 
     let label_w = label_width(state);
-    let rows: Vec<Line> = match bp {
+    let rows: Vec<RailRow> = match bp {
         Breakpoint::Wide | Breakpoint::Medium => problem_rows(state, theme, label_w, true),
         _ => problem_rows(state, theme, label_w, false),
     };
     let visible = usize::from(body.height);
     let start = state.rail_scroll.min(rows.len().saturating_sub(visible));
     let end = (start + visible).min(rows.len());
-    frame.render_widget(Paragraph::new(rows[start..end].to_vec()), body);
+    for (offset, row) in rows[start..end].iter().enumerate() {
+        if let Some(badge) = &row.badge {
+            hits.push((
+                Rect {
+                    x: body
+                        .x
+                        .saturating_add(u16::try_from(row.badge_prefix).unwrap_or(0)),
+                    y: body.y.saturating_add(u16::try_from(offset).unwrap_or(0)),
+                    width: u16::try_from(badge.len() + 2).unwrap_or(1),
+                    height: 1,
+                },
+                row.index,
+            ));
+        }
+    }
+    frame.render_widget(
+        Paragraph::new(
+            rows[start..end]
+                .iter()
+                .map(|r| r.line.clone())
+                .collect::<Vec<_>>(),
+        ),
+        body,
+    );
+}
+
+/// One rendered rail row plus the data needed for badge hit-tests.
+struct RailRow {
+    /// Index into `state.problems`.
+    index: usize,
+    /// The rendered line.
+    line: Line<'static>,
+    /// Selected-variant runtime badge text, when resolved.
+    badge: Option<String>,
+    /// Columns before the badge span inside the row (for hit rects).
+    badge_prefix: usize,
 }
 
 /// Dynamic label column width: longest *visible* label clamped to
@@ -103,20 +141,26 @@ fn label_width(state: &AppState) -> usize {
         .clamp(4, 14)
 }
 
-/// All scrollable rail lines: one per *visible* problem (contest
+/// All scrollable rail rows: one per *visible* problem (contest
 /// filter applied). Problem-less jobs are not listed here — they
 /// have their own strip (`render::jobs_strip`) plus the header
 /// counter.
-fn problem_rows(state: &AppState, theme: &Theme, label_w: usize, wide: bool) -> Vec<Line<'static>> {
+fn problem_rows(state: &AppState, theme: &Theme, label_w: usize, wide: bool) -> Vec<RailRow> {
     state
         .visible_indices()
         .iter()
         .filter_map(|&index| state.problems.get(index).map(|entry| (index, entry)))
         .map(|(index, entry)| {
-            if wide {
+            let (line, badge, badge_prefix) = if wide {
                 row_wide(state, index, entry, label_w, theme)
             } else {
                 row_compact(state, index, entry, theme)
+            };
+            RailRow {
+                index,
+                line,
+                badge,
+                badge_prefix,
             }
         })
         .collect()
@@ -134,14 +178,16 @@ fn header_line(state: &AppState, theme: &Theme) -> Line<'static> {
     ])
 }
 
-/// One wide/medium problem row: `▎ label  test  submit  src  live  meta`.
+/// One wide/medium problem row: `▎ label [rt]  test  submit  src  live  meta`.
+/// Returns the line, the variant badge text, and the badge's column
+/// offset for hit-testing.
 fn row_wide(
     state: &AppState,
     index: usize,
     entry: &ProblemRef,
     label_w: usize,
     theme: &Theme,
-) -> Line<'static> {
+) -> (Line<'static>, Option<String>, usize) {
     let active = index == state.selected;
     let key = entry.key();
     let marker = if active { "▎" } else { " " };
@@ -163,6 +209,12 @@ fn row_wide(
             },
         ),
     ];
+    let badge = variant_badge(state, entry);
+    // marker(2) + label field(label_w + 2) precede the badge.
+    let badge_prefix = label_w + 4;
+    if let Some(badge) = &badge {
+        spans.push(variant_badge_span(badge, theme));
+    }
     spans.extend(test_cell_spans(state, &key, theme));
     spans.extend(submit_cell_spans(state, &key, theme));
     spans.push(Span::styled(
@@ -171,11 +223,16 @@ fn row_wide(
     ));
     spans.extend(live_cell_spans(state, &key, theme));
     spans.extend(adaptive_slot(state, entry, theme));
-    Line::from(spans)
+    (Line::from(spans), badge, badge_prefix)
 }
 
-/// Compact row for narrow rails: `▎ label [pill] [pill] age`.
-fn row_compact(state: &AppState, index: usize, entry: &ProblemRef, theme: &Theme) -> Line<'static> {
+/// Compact row for narrow rails: `▎ label [rt] [pill] [pill] age`.
+fn row_compact(
+    state: &AppState,
+    index: usize,
+    entry: &ProblemRef,
+    theme: &Theme,
+) -> (Line<'static>, Option<String>, usize) {
     let active = index == state.selected;
     let key = entry.key();
     let mut spans = vec![
@@ -196,6 +253,12 @@ fn row_compact(state: &AppState, index: usize, entry: &ProblemRef, theme: &Theme
             },
         ),
     ];
+    let badge = variant_badge(state, entry);
+    // marker(2) + the unpadded label precede the badge.
+    let badge_prefix = 2 + entry.label.chars().count();
+    if let Some(badge) = &badge {
+        spans.push(variant_badge_span(badge, theme));
+    }
     if let Some(test) = test_summary(state, &key) {
         spans.push(Span::raw(" "));
         spans.push(pill(&test.badge, &test.verdict, theme));
@@ -210,7 +273,21 @@ fn row_compact(state: &AppState, index: usize, entry: &ProblemRef, theme: &Theme
     ));
     spans.extend(live_cell_spans(state, &key, theme));
     spans.extend(adaptive_slot(state, entry, theme));
-    Line::from(spans)
+    (Line::from(spans), badge, badge_prefix)
+}
+
+/// The selected variant's runtime badge text for `entry`, when the
+/// last sync resolved one (absent for ambiguous/source-less
+/// problems — the picker still lists their variants).
+fn variant_badge(state: &AppState, entry: &ProblemRef) -> Option<String> {
+    state
+        .variant_of(entry)
+        .map(|runtime| runtime.as_str().to_owned())
+}
+
+/// ` <runtime> ` badge span shown on every resolved problem row.
+fn variant_badge_span(badge: &str, theme: &Theme) -> Span<'static> {
+    Span::styled(format!(" {badge} "), theme.accent())
 }
 
 /// Test column: live run wins, then last persisted verdict + gauge.

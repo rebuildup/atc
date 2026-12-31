@@ -99,6 +99,10 @@ pub enum FooterAction {
     Get,
     /// Open the problem page in the browser.
     Open,
+    /// Open the variant picker for the selected problem.
+    Variants,
+    /// Open the selected variant's source in the editor.
+    Edit,
 }
 
 /// Clickable row inside an overlay (recorded during render,
@@ -144,6 +148,10 @@ pub struct Rects {
     pub footer_chips: Vec<(Rect, FooterAction)>,
     /// Contests-overlay clickable rows rendered last frame.
     pub overlay_hits: Vec<(Rect, OverlayHit)>,
+    /// Rail variant-badge hit rects rendered last frame:
+    /// `(rect, problem index)` — a click opens the variant picker
+    /// instead of selecting the row (design doc §0.6).
+    pub rail_badges: Vec<(Rect, usize)>,
 }
 
 /// Computes the frame partition.
@@ -176,6 +184,7 @@ pub fn compute(area: Rect, bp: Breakpoint, jobs_h: u16) -> Rects {
             account_chip: Rect::default(),
             footer_chips: Vec::new(),
             overlay_hits: Vec::new(),
+            rail_badges: Vec::new(),
             inspector_scroll: 0,
         },
         Breakpoint::Narrow => {
@@ -197,6 +206,7 @@ pub fn compute(area: Rect, bp: Breakpoint, jobs_h: u16) -> Rects {
                 account_chip: Rect::default(),
                 footer_chips: Vec::new(),
                 overlay_hits: Vec::new(),
+                rail_badges: Vec::new(),
                 inspector_scroll: 0,
             }
         }
@@ -227,6 +237,7 @@ pub fn compute(area: Rect, bp: Breakpoint, jobs_h: u16) -> Rects {
                 account_chip: Rect::default(),
                 footer_chips: Vec::new(),
                 overlay_hits: Vec::new(),
+                rail_badges: Vec::new(),
                 inspector_scroll: 0,
             }
         }
@@ -267,6 +278,7 @@ impl Rects {
             account_chip: Rect::default(),
             footer_chips: Vec::new(),
             overlay_hits: Vec::new(),
+            rail_badges: Vec::new(),
             inspector_scroll: 0,
         }
     }

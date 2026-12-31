@@ -15,6 +15,7 @@
 //! modals) and toasts are pure `AppState` mutations driven by
 //! `input.rs`; worker completions arrive over an mpsc channel.
 
+mod editor;
 mod input;
 mod layout;
 mod overlays;
@@ -102,7 +103,7 @@ pub fn run() -> Result<()> {
                 Event::Key(key) if key.kind != KeyEventKind::Release => {
                     input::handle_key(&mut state, &project, key, &rects);
                 }
-                Event::Mouse(mouse) => input::handle_mouse(&mut state, &rects, mouse),
+                Event::Mouse(mouse) => input::handle_mouse(&mut state, &project, &rects, mouse),
                 _ => {}
             }
         }

@@ -31,10 +31,10 @@ pub(crate) fn section_count() -> usize {
 const LANG_AUTO_RUST: &[&str] = &["auto", "rust"];
 const LANG_AUTO_PYTHON: &[&str] = &["auto", "python"];
 const LANG_AUTO_PYPY: &[&str] = &["auto", "pypy"];
-/// `runtime` cycle options inside the Python family (`CPython` ↔
-/// `PyPy`); the Rust family is never offered — switching families
-/// would orphan the `.rs`/`.py` sources (#956).
-const RUNTIME_PYTHON_FAMILY: &[&str] = &["python", "pypy"];
+/// `runtime` cycle options: the default runtime for *new* answers
+/// (design doc §0.6) — editing it never rewrites existing problems'
+/// variants, so every family is offered in every workspace.
+const RUNTIME_ALL: &[&str] = &["rust", "python", "pypy"];
 
 /// Numeric accessor pair for `+/-` adjusted rows.
 type Numeric = Option<(fn(&Config) -> f64, fn(&mut Config, f64))>;
@@ -90,19 +90,21 @@ fn rows(state: &AppState) -> Vec<(usize, Row)> {
             numeric: None,
         },
     )];
-    if runtime.family() == Family::Python {
-        // CPython ↔ PyPy only; switching clears the language
-        // override atomically so the new runtime's selector applies.
-        rows.push((
-            0,
-            Row {
-                label: "runtime",
-                get: |s: &AppState| s.config.runtime.clone(),
-                options: RUNTIME_PYTHON_FAMILY,
-                numeric: None,
-            },
-        ));
-    } else {
+    // The default runtime for NEW answers (design doc §0.6): every
+    // workspace type edits `config.runtime`; existing problems keep
+    // their resolved variants. Cycling clears the `language`
+    // override atomically so the new runtime's selector applies
+    // (#956).
+    rows.push((
+        0,
+        Row {
+            label: "runtime",
+            get: |s: &AppState| s.config.runtime.clone(),
+            options: RUNTIME_ALL,
+            numeric: None,
+        },
+    ));
+    if runtime.family() == Family::Rust {
         // `build_profile` drives Cargo only; it is not applicable to
         // Python-family workspaces and must not look editable (#956).
         rows.push((

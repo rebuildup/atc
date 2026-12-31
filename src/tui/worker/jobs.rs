@@ -15,6 +15,7 @@ use crate::tui::worker::{Job, UiMsg, forward_note, send, submit};
 fn run_test(
     scope: &crate::workspace::Scope,
     problem: Option<&str>,
+    runtime: Option<crate::workspace::runtime::Runtime>,
     tx: &Sender<UiMsg>,
 ) -> crate::error::Result<()> {
     let report = commands::test::run_tests(
@@ -23,6 +24,11 @@ fn run_test(
         &commands::test::TestRequest {
             problem,
             timeout: Duration::from_secs(30),
+            runtime,
+            // A job-carried runtime only comes from save-triggered
+            // auto-tests: it pins the saved source's variant without
+            // rewriting `selections.json` (design doc §0.6).
+            ephemeral_selection: runtime.is_some(),
             ..commands::test::TestRequest::default()
         },
         &commands::test::TestEvents {
@@ -89,11 +95,12 @@ pub(super) fn run_job(
         kind: crate::workspace::ScopeKind::Collection,
     };
     match job {
-        Job::Test { problem } => run_test(&scope, problem.as_deref(), tx)?,
+        Job::Test { problem, runtime } => run_test(&scope, problem.as_deref(), *runtime, tx)?,
         Job::Prepare {
             problem,
             dependencies_only,
             quiet,
+            runtime,
         } => {
             let scope = if *dependencies_only && problem.is_none() {
                 crate::workspace::scope::resolve_scope(&scope.root, &scope.root.root)?
@@ -104,7 +111,10 @@ pub(super) fn run_job(
                 &scope,
                 problem.as_deref(),
                 *dependencies_only,
-                None,
+                *runtime,
+                // Save-triggered variant pins stay ephemeral; every
+                // other prepare persists like the CLI (design §0.6).
+                runtime.is_none(),
                 |_, _| {},
             )?;
             if !quiet {

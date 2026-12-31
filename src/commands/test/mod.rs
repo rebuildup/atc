@@ -91,6 +91,11 @@ pub(crate) struct TestRequest<'a> {
     /// `--runtime` variant pin; persisted to `selections.json` only
     /// for a single explicitly named problem.
     pub runtime: Option<Runtime>,
+    /// `true` suppresses the single-problem `selections.json` write:
+    /// save-triggered TUI jobs pin the variant that owns the saved
+    /// source without rewriting the user's recorded choice (design
+    /// doc §0.6). CLI invocations always leave this `false`.
+    pub ephemeral_selection: bool,
 }
 
 pub(crate) struct TestEvents<'a> {
@@ -124,6 +129,7 @@ pub fn run(
             case,
             timeout: Duration::from_secs(timeout),
             runtime,
+            ephemeral_selection: false,
         },
         &TestEvents {
             phase: &|phase| spinner.set_phase(phase),
@@ -343,7 +349,7 @@ fn select_targets(
     // A single explicitly named problem records its variant choice
     // (`@<runtime>` or `--runtime`) in `selections.json`; bare and
     // multi runs only filter (design doc §0.1 rule 1, §0.3).
-    if request.problem.is_some() && selected.len() == 1 {
+    if request.problem.is_some() && selected.len() == 1 && !request.ephemeral_selection {
         crate::workspace::scope::persist_selection(&scope.root, &selected[0])?;
     }
     if request.problem.is_some() {

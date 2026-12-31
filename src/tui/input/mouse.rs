@@ -6,33 +6,40 @@
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Position;
 
+use super::variant;
 use super::{
     JobKind, open_contests, open_doctor, open_palette, open_profile, open_selected, push,
     spawn_selected,
 };
+use crate::state::WorkspaceRoot;
 use crate::tui::layout::{self, FooterAction, OverlayHit, Rects};
 use crate::tui::state::{AppState, Overlay};
 use crate::tui::worker::Job;
 
 /// Handles a mouse event against the last computed [`Rects`].
-pub(crate) fn handle_mouse(state: &mut AppState, rects: &Rects, mouse: MouseEvent) {
+pub(crate) fn handle_mouse(
+    state: &mut AppState,
+    project: &WorkspaceRoot,
+    rects: &Rects,
+    mouse: MouseEvent,
+) {
     match mouse.kind {
         MouseEventKind::ScrollDown => scroll_at(state, rects, mouse.column, mouse.row, 3),
         MouseEventKind::ScrollUp => scroll_at(state, rects, mouse.column, mouse.row, -3),
         MouseEventKind::Down(MouseButton::Left) => {
-            click_at(state, rects, mouse.column, mouse.row);
+            click_at(state, project, rects, mouse.column, mouse.row);
         }
         _ => {}
     }
 }
 
 /// Left-click dispatch, topmost surface first (FR-102).
-fn click_at(state: &mut AppState, rects: &Rects, x: u16, y: u16) {
+fn click_at(state: &mut AppState, project: &WorkspaceRoot, rects: &Rects, x: u16, y: u16) {
     let pos = Position::new(x, y);
     // Footer chips mirror their key bindings exactly; they stay live
     // under overlays because `CloseOverlay` is how modals dismiss.
     if let Some(action) = rects.footer_chip_at(x, y) {
-        run_footer_action(state, action);
+        run_footer_action(state, project, action);
         return;
     }
     // While an overlay is open it owns the mouse: dashboard header
@@ -54,11 +61,19 @@ fn click_at(state: &mut AppState, rects: &Rects, x: u16, y: u16) {
         return;
     }
     // Rail rows: strict `(x, y)` hit-test, then scroll + contest
-    // filter mapping back to the problem index.
+    // filter mapping back to the problem index. A click on the
+    // variant badge selects the row *and* opens the picker.
     if let Some(row) = rects.rail_row_at(x, y)
         && let Some(index) = state.rail_index(state.rail_scroll + row)
     {
         state.select(index);
+        if rects
+            .rail_badges
+            .iter()
+            .any(|(rect, badge_index)| *badge_index == index && rect.contains(Position::new(x, y)))
+        {
+            variant::open_picker(state, project);
+        }
     }
 }
 
@@ -106,7 +121,7 @@ fn overlay_click(state: &mut AppState, rects: &Rects, x: u16, y: u16) {
 
 /// Executes a footer chip's advertised action — identical to the
 /// key binding it mirrors.
-fn run_footer_action(state: &mut AppState, action: FooterAction) {
+fn run_footer_action(state: &mut AppState, project: &WorkspaceRoot, action: FooterAction) {
     match action {
         FooterAction::None => {}
         FooterAction::CloseOverlay => state.overlay = Overlay::None,
@@ -129,9 +144,11 @@ fn run_footer_action(state: &mut AppState, action: FooterAction) {
         FooterAction::Quit => state.quit = true,
         FooterAction::ToggleFollow => state.toggle_follow(),
         FooterAction::Test => spawn_selected(state, JobKind::Test),
-        FooterAction::Submit => super::open_submit(state),
+        FooterAction::Submit => super::open_submit(state, project),
         FooterAction::Get => spawn_selected(state, JobKind::Get),
         FooterAction::Open => open_selected(state),
+        FooterAction::Variants => variant::open_picker(state, project),
+        FooterAction::Edit => variant::open_editor(state, project),
     }
 }
 

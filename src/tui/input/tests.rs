@@ -247,9 +247,89 @@ fn footer_close_chip_still_works_under_overlay() {
     assert!(matches!(s.overlay, Overlay::None));
 }
 
+/// Materializes `abc351/src/a.<ext>` inside a temp project and points
+/// the fixture problem at it, so variant resolution sees real files.
+fn disk_state(sources: &[&str]) -> (tempfile::TempDir, WorkspaceRoot, AppState) {
+    let (dir, project) = temp_project();
+    let package = project.root.join("abc351");
+    std::fs::create_dir_all(package.join("src")).expect("mkdir src");
+    for ext in sources {
+        std::fs::write(
+            package.join("src").join(format!("a.{ext}")),
+            "fn main() {}\n",
+        )
+        .expect("source");
+    }
+    let mut state = fixture_state(&["a"]);
+    state.problems[0].package = package;
+    (dir, project, state)
+}
+
+fn key(code: KeyCode) -> KeyEvent {
+    KeyEvent::new(code, KeyModifiers::NONE)
+}
+
+/// `v` opens the variant picker with one row per available runtime;
+/// Enter persists the highlighted choice to `selections.json`.
+#[test]
+fn variant_picker_lists_sources_and_enter_persists() {
+    let (_dir, project, mut s) = disk_state(&["rs", "py"]);
+    handle_key(&mut s, &project, key(KeyCode::Char('v')), &Rects::empty());
+    let Overlay::VariantPicker {
+        problem,
+        index,
+        rows,
+        current,
+    } = &s.overlay
+    else {
+        panic!("picker did not open: {:?}", s.overlay);
+    };
+    assert_eq!(problem.as_str(), "abc351/abc351_a");
+    // Mixed Rust+Python sources are ambiguous: no current variant,
+    // cursor on the first row.
+    assert_eq!(current, &None);
+    assert_eq!(index, &0);
+    let runtimes: Vec<_> = rows.iter().map(|r| r.runtime).collect();
+    assert_eq!(
+        runtimes,
+        vec![
+            crate::workspace::runtime::Runtime::Rust,
+            crate::workspace::runtime::Runtime::Python,
+            crate::workspace::runtime::Runtime::Pypy,
+        ]
+    );
+    // Down to PyPy, Enter persists it.
+    handle_key(&mut s, &project, key(KeyCode::Down), &Rects::empty());
+    handle_key(&mut s, &project, key(KeyCode::Down), &Rects::empty());
+    handle_key(&mut s, &project, key(KeyCode::Enter), &Rects::empty());
+    assert!(matches!(s.overlay, Overlay::None));
+    assert_eq!(
+        crate::workspace::variant::selections::get(&project, "abc351/abc351_a"),
+        Some(crate::workspace::runtime::Runtime::Pypy)
+    );
+    // Re-opening now resolves the saved selection as `current`.
+    handle_key(&mut s, &project, key(KeyCode::Char('v')), &Rects::empty());
+    let Overlay::VariantPicker { current, index, .. } = &s.overlay else {
+        panic!("picker did not reopen");
+    };
+    assert_eq!(*current, Some(crate::workspace::runtime::Runtime::Pypy));
+    assert_eq!(*index, 2);
+}
+
+/// `v` on a problem without answer sources warns instead of opening.
+#[test]
+fn variant_picker_without_sources_warns() {
+    let (_dir, project, mut s) = disk_state(&[]);
+    handle_key(&mut s, &project, key(KeyCode::Char('v')), &Rects::empty());
+    assert!(matches!(s.overlay, Overlay::None));
+    assert!(s.toasts.iter().any(|t| t.text.contains("no answer source")));
+}
+
 fn click(state: &mut AppState, rects: &Rects, x: u16, y: u16) {
+    let (_dir, project) = crate::tui::state::temp_project();
     handle_mouse(
         state,
+        &project,
         rects,
         crossterm::event::MouseEvent {
             kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
@@ -261,8 +341,10 @@ fn click(state: &mut AppState, rects: &Rects, x: u16, y: u16) {
 }
 
 fn wheel(state: &mut AppState, rects: &Rects, x: u16, y: u16, down: bool) {
+    let (_dir, project) = crate::tui::state::temp_project();
     handle_mouse(
         state,
+        &project,
         rects,
         crossterm::event::MouseEvent {
             kind: if down {

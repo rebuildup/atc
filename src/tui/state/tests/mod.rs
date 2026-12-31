@@ -187,7 +187,7 @@ fn auto_test_on_save_debounces_into_pending_job() {
     assert!(
         s.pending_jobs
             .iter()
-            .any(|j| matches!(j, Job::Test { problem: Some(p) } if p == "abc351/abc351_a"))
+            .any(|j| matches!(j, Job::Test { problem: Some(p), .. } if p == "abc351/abc351_a"))
     );
     // A second sync does not double-enqueue (due entry consumed).
     s.pending_jobs.clear();

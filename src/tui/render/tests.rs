@@ -56,8 +56,10 @@ fn draw_full(state: &AppState, w: u16, h: u16) -> (String, Rects) {
 
 /// Left-click helper at `(x, y)`.
 fn click(state: &mut AppState, rects: &Rects, x: u16, y: u16) {
+    let (_dir, project) = crate::tui::state::temp_project();
     crate::tui::input::handle_mouse(
         state,
+        &project,
         rects,
         MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Left),

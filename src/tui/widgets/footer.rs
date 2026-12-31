@@ -84,6 +84,11 @@ fn hints(state: &AppState) -> &'static [(&'static str, &'static str, FooterActio
                 &[("↑↓", "scroll", A::None), ("Esc", "close", A::CloseOverlay)]
             }
         }
+        Overlay::VariantPicker { .. } => &[
+            ("↑↓", "move", A::None),
+            ("Enter", "select", A::None),
+            ("Esc", "close", A::CloseOverlay),
+        ],
         Overlay::Help => &[("Esc/q", "close", A::CloseOverlay)],
         Overlay::None => idle_hints(state),
     }
@@ -111,6 +116,8 @@ fn idle_hints(state: &AppState) -> &'static [(&'static str, &'static str, Footer
             ("s", "submit", A::Submit),
             ("r", "get", A::Get),
             ("o", "open", A::Open),
+            ("v", "variant", A::Variants),
+            ("e", "edit", A::Edit),
             ("J", "join", A::Join),
             ("c", "contests", A::Contests),
             (",", "settings", A::Settings),
