@@ -1,0 +1,4 @@
+official Rust 1.89.0 verified for abc350: https://img.atcoder.jp/file/language-update/2025-10/088-1-82-0_rustc.toml
+joined abc350_a (https://atcoder.jp/contests/abc350/tasks/abc350_a) → edit abc350/src/a.rs
+1 problem(s) ready
+after editing, run: atc test abc350/abc350_a

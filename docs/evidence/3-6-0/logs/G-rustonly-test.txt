@@ -1,0 +1,5 @@
+PASS abc081/abc081_b  case 1 (sample_1.in)  2770ms
+PASS abc081/abc081_b  case 2 (sample_2.in)  2769ms
+PASS abc081/abc081_b  case 3 (sample_3.in)  2762ms
+3 passed, 0 failed
+build 10436 ms · run 2794 ms · total 13250 ms

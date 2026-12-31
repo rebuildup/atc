@@ -1,0 +1,16 @@
+warn scope      browser extension: unverified; submission readiness: unverified
+warn binary     atc 3.6.0: /Users/rebui/work/atc/target/release/atc (not directly on PATH); mise shim in PATH (selected version unverified): /Users/rebui/.local/share/mise/shims/atc; conflicting `atc` in PATH: /Users/rebui/.local/share/mise/installs/github-rebuildup-atc/3.4.2/atc, /Users/rebui/.cargo/bin/atc
+ok   cargo      cargo 1.100.0 (3acc79c0c 2026-11-05)
+ok   rustc      rustc 1.100.0 (0ef1bc386 2026-11-09)
+ok   browser    Google Chrome
+ok   project    /Users/rebui/work/atc/.tmp/verify-360/ws-mixed
+warn workspace  no contest packages yet; run `atc join <contest>`
+ok   config     /Users/rebui/work/atc/.tmp/verify-360/ws-mixed/.atc/config.json
+warn session    not logged in (run `atc login`)
+warn bridge     no bridge.json yet
+warn extension  not exported (run `atc extension`)
+ok   state-dir  /Users/rebui/work/atc/.tmp/verify-360/ws-mixed/.atc writable
+warn rust-official Rust/Cargo 1.89.0 is the last known value (bundled snapshot, https://img.atcoder.jp/file/language-update/2025-10/088-1-82-0_rustc.toml); run atc doctor --sync-rust
+ok   rust-environment collection (/Users/rebui/work/atc/.tmp/verify-360/ws-mixed): official 1.89.0, requested 1.89.0, effective Cargo 1.89.0, rustc 1.89.0
+ok   network    https://atcoder.jp
+doctor: all required checks passed

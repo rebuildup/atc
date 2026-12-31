@@ -1,0 +1,6 @@
+initialized atc workspace at /Users/rebui/work/atc/.tmp/verify-360/ws-pyonly
+from the workspace directory:
+  atc doctor          check your setup
+  atc join abc350_a   start a practice problem without signing in
+  atc extension      export the browser extension for login
+  .atc/template.py   edit your solution template before joining

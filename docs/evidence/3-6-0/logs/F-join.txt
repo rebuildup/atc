@@ -1,0 +1,3 @@
+joined abc081_b (https://atcoder.jp/contests/abc081/tasks/abc081_b) → edit abc081/src/b.py
+1 problem(s) ready
+after editing, run: atc test abc081/abc081_b

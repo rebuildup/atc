@@ -1,0 +1,22 @@
+PASS abc350/abc350_a  case 1 (sample_1.in)  8ms
+WA abc350/abc350_a  case 2 (sample_2.in)  8ms
+WA abc350/abc350_a  case 3 (sample_3.in)  7ms
+
+abc350/abc350_a case 2 (sample_2.in)
+  WA: output differs from expected
+  input: ABC350
+  expected: No
+  stdout: Yes
+  rerun: atc test abc350/abc350_a@python --case 2
+  full output: atc test abc350/abc350_a@python --case 2 --json
+
+abc350/abc350_a case 3 (sample_3.in)
+  WA: output differs from expected
+  input: ABC316
+  expected: No
+  stdout: Yes
+  rerun: atc test abc350/abc350_a@python --case 3
+  full output: atc test abc350/abc350_a@python --case 3 --json
+1 passed, 2 failed
+build 13 ms · run 22 ms · total 92 ms
+error: some cases failed

@@ -49,21 +49,26 @@ impl Config {
     /// Effective `submit` language request shared by the CLI, the
     /// TUI, and `submit` (design doc §0.4): an explicit request
     /// wins; otherwise a configured override; an absent override
-    /// (`""`) defers to the runtime's pinned selector. A contradictory
-    /// explicit value is returned unchanged so validation refuses it
-    /// instead of silently repairing it.
+    /// (`""`) defers to the runtime's pinned selector. A `language`
+    /// equal to the workspace runtime's own pinned selector is the
+    /// init-written default, not a user override: it defers to the
+    /// resolved variant's runtime so a mixed collection can submit
+    /// every variant without editing config. A contradictory
+    /// configured value is returned unchanged so validation refuses
+    /// it instead of silently repairing it.
     pub(crate) fn submit_language<'a>(
         &'a self,
         request: Option<&'a str>,
         runtime: crate::workspace::runtime::Runtime,
     ) -> &'a str {
-        request
-            .or(if self.language.is_empty() {
-                None
-            } else {
-                Some(self.language.as_str())
-            })
-            .unwrap_or_else(|| runtime.as_str())
+        let auto_default = crate::workspace::runtime::Runtime::parse(&self.runtime)
+            .is_ok_and(|root| root.language_key() == self.language);
+        let configured = if self.language.is_empty() || auto_default {
+            None
+        } else {
+            Some(self.language.as_str())
+        };
+        request.or(configured).unwrap_or_else(|| runtime.as_str())
     }
 }
 
@@ -206,11 +211,22 @@ mod tests {
             config.submit_language(None, crate::workspace::runtime::Runtime::Rust),
             "rust"
         );
-        // An explicit override wins — including a contradictory one,
-        // which validation refuses rather than silently repairing.
+        // The init-written default (`language` == the workspace
+        // runtime's pinned selector) is not a user override: it
+        // defers to each resolved variant's runtime so mixed
+        // collections submit Rust and Python without config edits.
         config.language = "rust".to_owned();
-        assert_eq!(config.submit_language(None, runtime), "rust");
-        assert_eq!(config.submit_language(Some("pypy"), runtime), "pypy");
+        assert_eq!(config.submit_language(None, runtime), "python");
+        assert_eq!(
+            config.submit_language(None, crate::workspace::runtime::Runtime::Pypy),
+            "pypy"
+        );
+        // A genuinely configured override still wins — including a
+        // contradictory one, which validation refuses rather than
+        // silently repairing.
+        config.language = "pypy".to_owned();
+        assert_eq!(config.submit_language(None, runtime), "pypy");
+        assert_eq!(config.submit_language(Some("rust"), runtime), "rust");
     }
 
     #[test]

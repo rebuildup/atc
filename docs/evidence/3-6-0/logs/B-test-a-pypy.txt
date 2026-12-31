@@ -1,0 +1,5 @@
+PASS abc350/abc350_a  case 1 (sample_1.in)  17ms
+PASS abc350/abc350_a  case 2 (sample_2.in)  15ms
+PASS abc350/abc350_a  case 3 (sample_3.in)  15ms
+3 passed, 0 failed
+build 24 ms · run 31 ms · total 155 ms

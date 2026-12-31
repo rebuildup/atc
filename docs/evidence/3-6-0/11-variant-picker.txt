@@ -1,0 +1,40 @@
+ atc  ws-mixed  2 [all ▾]                                                                                  PIN  ○ guest
+╭─────────────────────────────────────────╮╭───────────────────────────────────────────────────────────────────────────╮
+│ label  test     submit   src   live     ││ abc350_a (abc350/a) abc350/src/a.rs  TL 2 sec  ML 1024 MiB  3 cases  -610 │
+│▎ a      rust  PASS  ███ 3/3   --        ││                                                                           │
+│  b      pypy  PASS  ███ 3/3   --        ││── sample cases ──                                                         │
+│                                         ││  case 1 (sample_1.in)  PASS     93ms                                      │
+│                                         ││    enter/space: expand i/o                                                │
+│                                         ││  case 2 (sample_2.in)  PASS     89ms                                      │
+│                                         ││    enter/space: expand i/o                                                │
+│                                         ││  case 3 (sample_3.in)  PASS     85ms                                      │
+│                                         ││    enter/space: expand i/o                                                │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                           ╭ variant ─────────────────────────────────────────────────────╮                           │
+│                           │abc350/abc350_a                                               │                           │
+│                           │▎  rust    Rust     a.rs       PASS  (current)                │                           │
+│                           │   python  CPython  a.py       PASS                           │                           │
+│                           │   pypy    PyPy     a.py       STALE                          │                           │
+│                           │                                                              │                           │
+│                           │                                                              │                           │
+│                           │                                                              │                           │
+│                           │                                                              │                           │
+│                           │                                                              │                           │
+│                           │              ↑↓ move · enter select · esc close              │                           │
+│                           ╰──────────────────────────────────────────────────────────────╯                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+╰─────────────────────────────────────────╯╰───────────────────────────────────────────────────────────────────────────╯
+[↑↓] move  [Enter] select  [Esc] close

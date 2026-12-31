@@ -1,0 +1,59 @@
+{
+  "problem": "abc350/abc350_a",
+  "test": {
+    "all_pass": true,
+    "cases": [
+      {
+        "case": 1,
+        "verdict": "PASS",
+        "pass": true,
+        "elapsed_ms": 16,
+        "exit_code": 0,
+        "status": "ok",
+        "cmd": "atc test abc350/abc350_a --case 1",
+        "input_file": "sample_1.in",
+        "input": "ABC349",
+        "expected": "Yes",
+        "actual": "Yes\n",
+        "stderr": ""
+      },
+      {
+        "case": 2,
+        "verdict": "PASS",
+        "pass": true,
+        "elapsed_ms": 15,
+        "exit_code": 0,
+        "status": "ok",
+        "cmd": "atc test abc350/abc350_a --case 2",
+        "input_file": "sample_2.in",
+        "input": "ABC350",
+        "expected": "No",
+        "actual": "No\n",
+        "stderr": ""
+      },
+      {
+        "case": 3,
+        "verdict": "PASS",
+        "pass": true,
+        "elapsed_ms": 15,
+        "exit_code": 0,
+        "status": "ok",
+        "cmd": "atc test abc350/abc350_a --case 3",
+        "input_file": "sample_3.in",
+        "input": "ABC316",
+        "expected": "No",
+        "actual": "No\n",
+        "stderr": ""
+      }
+    ],
+    "provenance": {
+      "status": "full",
+      "fingerprint": "b06b92f0e7aba4a9f9bae1f68d047556dd64d336902d898af8a6c46cb25db315",
+      "full_pass_at_ms": 1798689285967,
+      "started_at_ms": 1798689285888
+    },
+    "updated_at_ms": 1798689285967
+  },
+  "submits": [],
+  "updated_at_ms": 1798689285967
+}

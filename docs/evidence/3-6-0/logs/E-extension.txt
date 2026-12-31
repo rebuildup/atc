@@ -1,0 +1,3 @@
+extension exported to /Users/rebui/work/atc/.tmp/verify-360/ws-mixed/.atc/browser-extension (version 3.6.0)
+load it once at chrome://extensions → Developer mode → Load unpacked
+after updating atc, run `atc extension` again and press Reload on the same entry at chrome://extensions
