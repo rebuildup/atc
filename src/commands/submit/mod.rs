@@ -213,7 +213,7 @@ fn submit_solution_inner(
     let runtime = crate::workspace::runtime::resolve(root).map_err(not_sent)?;
     let problem = select_problem(scope, problem).map_err(not_sent)?;
     let config = crate::config::load_config(root);
-    let requested = language.unwrap_or(&config.language);
+    let requested = config.submit_language(language, runtime);
     atcoder::validate_request(requested, runtime).map_err(not_sent)?;
     let source = preflight::read_source(&problem)?;
     if let Some(confirmed) = confirmed {
