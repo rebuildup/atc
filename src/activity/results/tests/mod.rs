@@ -212,8 +212,9 @@ fn provenance_distinguishes_failures_partial_checks_fresh_passes_and_edits() {
     assert_eq!(status(), TestStatus::Full);
     let saved_full = read_results(&project, a.contest(), a.task())
         .unwrap()
-        .test
-        .unwrap();
+        .tests
+        .remove("rust")
+        .expect("rust test entry");
     assert_eq!(saved_full.status(&project, &a, None), TestStatus::Full);
     fs::write(a.source_path(), "fn main() { panic!() }").unwrap();
     assert_eq!(saved_full.status(&project, &a, None), TestStatus::Stale);
@@ -226,8 +227,9 @@ fn provenance_distinguishes_failures_partial_checks_fresh_passes_and_edits() {
     assert_eq!(status(), TestStatus::FullWithPartialRerun);
     let saved = read_results(&project, a.contest(), a.task())
         .unwrap()
-        .test
-        .unwrap();
+        .tests
+        .remove("rust")
+        .expect("rust test entry");
     assert_eq!(saved.cases.len(), 1, "latest partial rows remain available");
     assert!(!saved.all_pass, "the latest run did not cover all cases");
 
@@ -256,6 +258,7 @@ fn legacy_all_pass_is_unverified_for_submit() {
         test: Some(TestResultFile {
             all_pass: true,
             cases: Vec::new(),
+            runtime: String::new(),
             updated_at_ms: now_ms(),
             provenance: None,
         }),
@@ -281,10 +284,10 @@ fn test_and_submit_results_persist_per_contest_task() {
     )
     .expect("record test");
     let ra = read_results(&project, "abc350", "abc350_a").expect("a results");
-    assert!(ra.test.as_ref().expect("test").all_pass);
+    assert!(ra.tests.get("rust").expect("rust test entry").all_pass);
     assert_eq!(ra.problem, "abc350/abc350_a");
     let rb = read_results(&project, "abc351", "abc351_a").expect("b results");
-    assert!(!rb.test.as_ref().expect("test").all_pass);
+    assert!(!rb.tests.get("rust").expect("rust test entry").all_pass);
     // No cross-contest collision: `a`'s results are untouched.
     assert!(read_results(&project, "abc351", "abc351_a").is_some());
     assert!(read_results(&project, "abc350", "abc351_a").is_none());
@@ -295,6 +298,7 @@ fn test_and_submit_results_persist_per_contest_task() {
         language: "rust".to_owned(),
         route: "atc CLI direct POST".to_owned(),
         verdict: "AC".to_owned(),
+        runtime: crate::workspace::runtime::Runtime::Rust,
         exec_ms: Some(15),
         url: "https://atcoder.jp/contests/abc350/submissions/42".to_owned(),
         elapsed: Duration::from_secs(3),
@@ -302,7 +306,8 @@ fn test_and_submit_results_persist_per_contest_task() {
     record_submit(&project, &a, &report).expect("record submit");
     let ra = read_results(&project, "abc350", "abc350_a").expect("a results");
     // Submit append preserved the earlier test record.
-    assert!(ra.test.is_some());
+    assert!(ra.tests.contains_key("rust"));
+    assert_eq!(ra.submits[0].runtime, "rust");
     assert_eq!(ra.submits.len(), 1);
     assert_eq!(ra.submits[0].verdict, "AC");
     assert_eq!(ra.submits[0].exec_ms, Some(15));
@@ -399,11 +404,16 @@ fn status_with_runtime_never_borrows_another_variants_pass() {
     .unwrap();
     let saved = read_results(&project, a.contest(), a.task())
         .unwrap()
-        .test
-        .unwrap();
+        .tests
+        .remove("rust")
+        .expect("rust test entry");
     assert_eq!(saved.status(&project, &a, Some(source)), TestStatus::Full);
-    // A pinned different variant fails closed to Stale — a Rust
-    // PASS is never evidence for the Python/PyPy variant (§0.4).
+    // A pinned different variant fails closed — a Rust PASS is
+    // never evidence for the Python/PyPy variant (§0.4, §0.5). The
+    // stored Rust entry itself reports `Stale` under a foreign
+    // runtime's fingerprint, while the per-runtime `tests` map has
+    // no Python/PyPy entry at all, so the submit path reports
+    // `Unverified` rather than borrowing the Rust record.
     for runtime in [
         crate::workspace::runtime::Runtime::Python,
         crate::workspace::runtime::Runtime::Pypy,
@@ -414,9 +424,11 @@ fn status_with_runtime_never_borrows_another_variants_pass() {
         );
         assert_eq!(
             submission_test_status_for(&project, &a, source, runtime),
-            TestStatus::Stale
+            TestStatus::Unverified
         );
     }
 }
+
+mod variants;
 
 mod extra;

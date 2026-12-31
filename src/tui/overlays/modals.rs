@@ -125,7 +125,7 @@ pub(crate) fn render_submit(
     if let Some(test) = state
         .results
         .get(&plan.problem.key())
-        .and_then(|r| r.test.as_ref())
+        .and_then(|r| r.selected_test(&plan.problem))
     {
         let passed = test.cases.iter().filter(|c| c.pass).count();
         lines.push(Line::styled(

@@ -14,7 +14,6 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
-use crate::activity::ProblemResults;
 use crate::activity::results::TestStatus;
 use crate::tui::layout::{Breakpoint, rail_header_rows};
 use crate::tui::state::AppState;
@@ -264,7 +263,7 @@ fn live_cell_spans(state: &AppState, key: &str, theme: &Theme) -> Vec<Span<'stat
 
 /// Latest test summary for a problem key: badge text + verdict code.
 fn test_summary(state: &AppState, key: &str) -> Option<Summary> {
-    state.results.get(key)?.test.as_ref()?;
+    state.test_result(key)?;
     let badge = state.test_label(key);
     Some(Summary {
         badge: badge.to_owned(),
@@ -301,11 +300,7 @@ fn src_age(state: &AppState, key: &str) -> String {
 
 /// Mini pass gauge `███░░ 3/5` from the latest test result.
 fn pass_gauge(state: &AppState, key: &str) -> String {
-    let Some(test) = state
-        .results
-        .get(key)
-        .and_then(|r: &ProblemResults| r.test.as_ref())
-    else {
+    let Some(test) = state.test_result(key) else {
         return String::new();
     };
     let total = test.cases.len();

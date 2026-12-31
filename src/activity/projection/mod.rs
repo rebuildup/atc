@@ -33,10 +33,12 @@ use std::fs;
 
 use serde_json::{Value, json};
 
-use crate::activity::results::{ProblemResults, TestStatus};
+use crate::activity::results::{ProblemResults, TestResultFile, TestStatus};
 use crate::activity::{activity_live, now_ms, read_activities};
 use crate::state::WorkspaceRoot;
 use crate::workspace::ProblemRef;
+use crate::workspace::runtime::Runtime;
+use crate::workspace::variant::VariantRequest;
 
 /// Newest activity records included in one response.
 const MAX_ACTIVITIES: usize = 32;
@@ -291,29 +293,44 @@ fn project_problem(
     task: &str,
     results: &ProblemResults,
 ) -> Value {
-    let test = results.test.as_ref().map(|t| {
-        // Recompute freshness with the same contract the CLI/TUI
-        // apply: `all_pass` alone is a stored claim, `status` is the
-        // current verdict — `stale`/`unverified` must never read as
-        // a live PASS (#957). `status()` re-reads the small source
-        // and case files only when a provenance fingerprint exists.
-        let status = problems
-            .get(&format!("{contest}/{task}"))
-            .map_or(TestStatus::Unverified, |problem| {
-                t.status(project, problem, None)
-            });
-        json!({
-            "all_pass": t.all_pass,
-            "status": test_status_token(&status),
-            "updated_at_ms": t.updated_at_ms,
-            "cases": t.cases.iter().take(MAX_CASES).map(|c| json!({
-                "case": c.case,
-                "verdict": verdict_token(&c.verdict),
-                "pass": c.pass,
-                "elapsed_ms": c.elapsed_ms,
-            })).collect::<Vec<_>>(),
-        })
+    // Per-variant test entries (design doc §0.5): `tests` maps each
+    // recorded runtime to its own verdict/provenance so the extension
+    // can tell variants apart; `test` stays the selected variant's
+    // entry for consumers that only track the current answer.
+    let problem = problems.get(&format!("{contest}/{task}"));
+    let resolved = problem.and_then(|p| {
+        crate::workspace::variant::resolve(project, p, VariantRequest::default()).ok()
     });
+    let mut tests = serde_json::Map::new();
+    for (key, entry) in &results.tests {
+        let runtime = Runtime::parse(key).ok();
+        tests.insert(key.clone(), project_test(project, problem, runtime, entry));
+    }
+    // A legacy single-slot file attributes to the resolved variant;
+    // the freshness check inside `project_test` still applies.
+    if results.tests.is_empty()
+        && let Some(entry) = &results.test
+        && let Some(runtime) = resolved
+    {
+        tests.insert(
+            runtime.as_str().to_owned(),
+            project_test(project, problem, Some(runtime), entry),
+        );
+    }
+    let test = resolved
+        .and_then(|runtime| tests.get(runtime.as_str()).cloned())
+        .or_else(|| {
+            // Variant unresolvable: still surface a stored legacy
+            // slot as unverified rather than dropping it silently.
+            if results.tests.is_empty() {
+                results
+                    .test
+                    .as_ref()
+                    .map(|entry| project_test(project, problem, None, entry))
+            } else {
+                None
+            }
+        });
     // `submits` is oldest-first; keep the newest MAX_SUBMITS so the
     // response stays bounded and shows current history.
     let submits: Vec<Value> = results
@@ -326,6 +343,9 @@ fn project_problem(
             Some(json!({
                 "submission_id": id,
                 "verdict": verdict_token(&s.verdict),
+                "runtime": Runtime::parse(&s.runtime).map_or(Value::Null, |r| {
+                    Value::String(r.as_str().to_owned())
+                }),
                 "exec_ms": s.exec_ms,
                 "route": route_kind(Some(&s.route)),
                 "language": language_token(&s.language),
@@ -344,7 +364,50 @@ fn project_problem(
         "task": task,
         "updated_at_ms": results.updated_at_ms,
         "test": test,
+        "tests": Value::Object(tests),
         "submits": submits,
+    })
+}
+
+/// Whitelist projection of one variant's [`TestResultFile`].
+/// Stdout, expected/actual data, reproduction commands, and raw
+/// route text stay server-side. Freshness is recomputed with the
+/// same contract the CLI/TUI apply — pinned to the entry's own
+/// `runtime` so a sibling variant's PASS is never borrowed
+/// (design doc §0.5, #957).
+fn project_test(
+    project: &WorkspaceRoot,
+    problem: Option<&ProblemRef>,
+    runtime: Option<Runtime>,
+    entry: &TestResultFile,
+) -> Value {
+    let status = match (problem, runtime) {
+        (Some(problem), Some(runtime)) => {
+            entry.status_with_runtime(project, problem, None, runtime)
+        }
+        _ => TestStatus::Unverified,
+    };
+    let runtime_label = runtime.map_or_else(
+        || {
+            if entry.runtime.is_empty() {
+                Value::Null
+            } else {
+                Value::String(entry.runtime.clone())
+            }
+        },
+        |r| Value::String(r.as_str().to_owned()),
+    );
+    json!({
+        "runtime": runtime_label,
+        "all_pass": entry.all_pass,
+        "status": test_status_token(&status),
+        "updated_at_ms": entry.updated_at_ms,
+        "cases": entry.cases.iter().take(MAX_CASES).map(|c| json!({
+            "case": c.case,
+            "verdict": verdict_token(&c.verdict),
+            "pass": c.pass,
+            "elapsed_ms": c.elapsed_ms,
+        })).collect::<Vec<_>>(),
     })
 }
 

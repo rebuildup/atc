@@ -100,6 +100,10 @@ pub(crate) struct SubmitReport {
     pub route: String,
     /// Judge verdict code (`AC`, `WJ`, …).
     pub verdict: String,
+    /// Variant runtime the plan submitted (design doc §0.4) —
+    /// recorded on the results entry so submit history stays
+    /// per-variant (design doc §0.5).
+    pub runtime: crate::workspace::runtime::Runtime,
     /// Execution time reported by the judge, ms.
     pub exec_ms: Option<u64>,
     /// Submission page URL.
@@ -381,6 +385,7 @@ fn submit_solution_inner(
         language: plan.language.name,
         route,
         verdict,
+        runtime: plan.runtime,
         exec_ms,
         url,
         elapsed: started.elapsed(),

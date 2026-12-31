@@ -269,7 +269,11 @@ impl AppState {
                 continue;
             };
             let key = problem.key();
-            if let Some(test) = self.results.get(&key).and_then(|r| r.test.as_ref()) {
+            if let Some(test) = self
+                .results
+                .get(&key)
+                .and_then(|r| r.selected_test(problem))
+            {
                 self.test_statuses
                     .insert(key, test.status(project, problem, None));
             }
@@ -359,7 +363,7 @@ impl AppState {
         let results_sig = self
             .results
             .get(&key)
-            .and_then(|r| r.test.as_ref())
+            .and_then(|r| r.selected_test(&problem))
             .map_or(0, |t| t.updated_at_ms);
         let sig = (key.clone(), newest.max(results_sig));
         if self.detail_sig.as_ref() == Some(&sig) {

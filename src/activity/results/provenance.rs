@@ -323,11 +323,17 @@ pub(crate) fn submission_test_status_for(
 ) -> TestStatus {
     let Some(result) = read_results(project, problem.contest(), problem.task())
         .filter(|result| result.problem == problem.key())
-        .and_then(|result| result.test)
     else {
         return TestStatus::Unverified;
     };
-    result.status_with_runtime(project, problem, Some(source), runtime)
+    // The plan's runtime reads only its own `tests` entry — a sibling
+    // variant's PASS is never evidence here (design doc §0.5). A
+    // legacy single-slot file still resolves through `test_for` and
+    // fails freshness when the runtime does not match.
+    let Some(test) = result.test_for(runtime) else {
+        return TestStatus::Unverified;
+    };
+    test.status_with_runtime(project, problem, Some(source), runtime)
 }
 
 #[cfg(test)]
