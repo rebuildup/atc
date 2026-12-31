@@ -1,37 +1,37 @@
 # atc
 
-atc は、AtCoder の Rust 解答をターミナルで試すためのツールです。問題文はブラウザーで読み、解答はいつものエディターで書けます。atc はサンプルの取得と実行、入出力の比較、提出と判定の確認を受け持ちます。
+atc は、AtCoder の Rust / Python 解答をターミナルで試すためのツールです。問題文はブラウザーで読み、解答はいつものエディターで書けます。atc はサンプルの取得と実行、入出力の比較、提出と判定の確認を受け持ちます。
 
 | やりたいこと | 読むところ |
 | --- | --- |
-| 公開版 3.4.3 を入れる・旧版から更新する | [インストールと更新](docs/install.md)（mise・Cargo・アーカイブ） |
+| 公開版 3.5.0 を入れる・旧版から更新する | [インストールと更新](docs/install.md)（mise・Cargo・アーカイブ） |
 | ログインせずにまず試す | 下の「すぐ試す」・[ABC081 B の練習](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/practice.md) |
 | 競技前に公式 Rust と依存を用意する | [競技用 Rust の準備](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/rust-environment.md) |
 | 普段はコマンドや TUI で回す | [CLI](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/cli.md)・[TUI](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/tui.md)・[設定](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/settings.md) |
 | ブラウザー拡張を使う・提出前に確認する | [ブラウザー連携と提出](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/browser.md) |
 | 途中で詰まった | [症状から探す](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/troubleshooting.md) |
 
-mise で `github:rebuildup/ac` や `github:rebuildup/atc` の `latest` を使っている場合は、[作業場だけを更新する手順](docs/install.md#mise-は作業場の設定だけを更新する)で公開版 `3.4.3` を明示します。作業場とコンテストの両方で通常起動と `mise exec` が同じ版になるまで、拡張は書き出し直さないでください。
+mise で `github:rebuildup/ac` や `github:rebuildup/atc` の `latest` を使っている場合は、[作業場だけを更新する手順](docs/install.md#mise-は作業場の設定だけを更新する)で公開版 `3.5.0` を明示します。作業場とコンテストの両方で通常起動と `mise exec` が同じ版になるまで、拡張は書き出し直さないでください。
 
 ## すぐ試す
 
 空の作業ディレクトリで ABC081 B を試します。ログインも提出も行いません。macOS・Linux のシェルでも Windows の PowerShell でも、以下の操作は同じです。既存の作業場の外で、まだ存在しない `atcoder` を作ります。
 
-Rust と Cargo がなければ [導入手順](docs/install.md) で先に準備します。Cargo やアーカイブで atc を入れる場合も先に済ませます。mise を使う場合は、下の `cd` の後にそのディレクトリで版を指定します。
+Rust と Cargo がなければ [導入手順](docs/install.md) で先に準備します（Python で解く場合は Python 3 だけで構いません。[導入手順の Python 節](docs/install.md) を参照）。Cargo やアーカイブで atc を入れる場合も先に済ませます。mise を使う場合は、下の `cd` の後にそのディレクトリで版を指定します。
 
 ```sh
 mkdir atcoder
 cd atcoder
 ```
 
-`atc --version` で `atc 3.4.3` を確認してから初期化します。以下の `nvim` は、使い慣れたエディターに置き換えて構いません。
+`atc --version` で `atc 3.5.0` を確認してから初期化します。以下の `nvim` は、使い慣れたエディターに置き換えて構いません。
 
 ```sh
 atc init
 atc doctor
 ```
 
-`initialized atc workspace` と出たら `.atc/` ができています。`doctor` に `FAIL` があれば先にその行を直します。競技用 Rust 1.89.0 が未導入なら、rustup を入れたシェルで `rustup toolchain install 1.89.0` を実行してください。Windows でリンカーが見つからない場合は [MSVC の準備](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/troubleshooting.md) を確認します。
+`initialized atc workspace` と出たら `.atc/` ができています。`doctor` に `FAIL` があれば先にその行を直します。Rust の作業場で競技用 Rust 1.89.0 が未導入なら、rustup を入れたシェルで `rustup toolchain install 1.89.0` を実行してください。Windows でリンカーが見つからない場合は [MSVC の準備](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/troubleshooting.md) を確認します。
 
 空の作業場では、参加済みの問題がない、未ログイン、拡張が未設定などの `warn` が出ても `doctor: all required checks passed` ならこの練習を続けられます。競技用の版は `rust-environment` 行の `requested` と `effective` を見ます。
 
@@ -90,6 +90,20 @@ PASS with stderr: atc test abc081/abc081_b --case 2
 
 CLI では `atc test abc081/abc081_b --case 2` で成功時の `dbg!` も見られます。直して保存したら `--case 1` で失敗した入力を試し、最後は `--case` を外して `3 passed, 0 failed` を確認します。まだ通らなければ [テストの読み方と復旧](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/practice.md) を参照してください。
 
+### Python で試す場合
+
+Rust を入れずに進めるなら、作業場を Python にして同じ流れを踏みます。
+
+```sh
+atc init --language python     # PyPy なら --language pypy
+atc doctor                     # python-runtime 行で interpreter・実測版・公式参照版を確認
+atc join abc081_b
+nvim abc081/src/b.py           # .py。Cargo ファイルは作られない
+atc test abc081/abc081_b
+```
+
+テストは選択した interpreter が各ケースを個別プロセスで実行し、判定・結果・TUI 表示は Rust と同じです。CPython ↔ PyPy の切替は TUI の設定（`,`）か `.atc/config.json` の `runtime` で行え、同じ `.py` 解答をそのまま試せます。interpreter を固定するには `.atc/python.toml` に `interpreter` を書きます。
+
 <a id="tui"></a>
 
 ## TUI
@@ -98,7 +112,7 @@ CLI では `atc test abc081/abc081_b --case 2` で成功時の `dbg!` も見ら�
 
 ## 2 回目以降
 
-いつもの作業場に戻り、まだ用意していない問題だけ `atc join` で取得します。B を続けるなら、`nvim abc081/src/b.rs` で編集・保存 → `atc test abc081/abc081_b` → 失敗した箇所を直して全件再試験、の繰り返しです。提出する場合は、送る問題・ファイル・言語を [提出前の確認](https://github.com/rebuildup/atc/blob/b49cec77ec79edfa27e83709f1d725d6c168c4a6/docs/browser.md) に沿って確かめます。
+いつもの作業場に戻り、まだ用意していない問題だけ `atc join` で取得します。B を続けるなら、`nvim abc081/src/b.rs` で編集・保存 → `atc test abc081/abc081_b` → 失敗した箇所を直して全件再試験、の繰り返しです。提出する場合は、送る問題・ファイル・言語を [提出前の確認](docs/browser.md) に沿って確かめます。Python の作業場では公式フォームの CPython / PyPy 言語が選択され、runtime と別実装の言語指定は拒否されます。
 
 ## 開発とライセンス
 

@@ -1,24 +1,27 @@
 # atc v2 設計正本
 
-Issue: #590(親)/ #592 / #593 / #594 / #595 / #596 / #598
-Status: 現行仕様(2026-12-20、#598 で M0 記録から実装済み契約へ同期)
+Issue: #590(親)/ #592 / #593 / #594 / #595 / #596 / #598 / #945
+Status: 現行仕様(2026-12-20、#598 で M0 記録から実装済み契約へ同期;
+v3.5.0 の言語/runtime 契約は #945・#948〜#951 で本節へ統合済み)
 
 本書は v2 の設計・運用の正本である。M0(2026-12-19 確定)の設計基盤を
 保ちつつ、#592(TUI/デュアルパス基盤)、#594(コンテスト切替・
 Watch-Join・Diff)、#593(Profile/レート/ブラウザ導線)、#595(配布・
-Windows 対応)、#596(配布版識別)の決定と実コードを反映する。
+Windows 対応)、#596(配布版識別)、#945(Rust・CPython・PyPy の
+言語/runtime 契約)の決定と実コードを反映する。
 正本間で矛盾が残る場合は、後の日付の決定記録(Issue)が優先し、
 差分は具体的 finding として Issue に起票する。黙ってコード差を
 追認しない。
 
-## 0. v3.5.0: 解答言語と実行環境
+## 0. 解答言語と実行環境(v3.5.0)
 
-#945 の次期版契約（2026-12-31 確定）。Rust・CPython・PyPy を
-同一の CLI/TUI/提出コアで扱う。以下は release-3-5-0 の受入規範であり、
-公開済み v3.4.3 が既に Python 対応しているという記述ではない。
-§4・§5・§8 の Rust/Cargo 固有記述は Rust backend の契約として維持し、
-言語共通の箇所では本節が優先する。各実装 ticket 自体で該当箇所を
-同期し、候補 freeze 前に v3.5.0 の一貫した現行仕様へ統合する。
+#945 の契約（2026-12-31 確定、#951 で現行仕様へ統合）。Rust・
+CPython・PyPy を同一の CLI/TUI/提出コアで扱う。本節は v3.5.0 の
+言語/runtime 契約の正本であり、§4・§5・§8 の Rust/Cargo 固有
+記述は Rust backend の契約として維持する。言語共通の経路では
+本節と各 backend の記述が一致することを前提とし、矛盾があれば
+後の日付の決定記録が優先する。公開済み v3.4.3 が既に Python
+対応しているという記述ではない。
 
 ### 0.1 利用契約と実行環境の選択
 
@@ -254,14 +257,14 @@ help を表示する。
 | コマンド | 役割 | 主な出力/次の一手 |
 | --- | --- | --- |
 | `atc init [dir] [--language rust\|python\|pypy]` | collection/contest の atc 状態初期化 | `.atc/`(config/credentials/activities/results/cache/locks)と runtime の解答テンプレート(`template.rs`/`template.py`)のみ生成。`Cargo.toml`・`src/`・`cases/` は作らない。`--language` は runtime を保存し、保存済み runtime と矛盾する再指定は拒否(§0.1)。祖先に `.atc/` があれば拒否。次は `atc join` と案内 |
-| `atc doctor` | 環境診断 | 実行中バイナリのフルパスと PATH 上の解決結果、同名 `atc*` 実行ファイルの競合(PATHEXT sibling を含む)、ブラウザ検出、`.atc/` 書込可否、拡張状態、競技用 Rust/Cargo の要求版・実測版を一覧 |
+| `atc doctor` | 環境診断 | 実行中バイナリのフルパスと PATH 上の解決結果、同名 `atc*` 実行ファイルの競合(PATHEXT sibling を含む)、ブラウザ検出、`.atc/` 書込可否、拡張状態、選択 runtime の実行環境(Rust は競技用 Rust/Cargo の要求版・実測版、Python/PyPy は解決した interpreter・実測版と公式参照版、§0.3)を一覧 |
 | `atc login [--show-pairing-url]` | AtCoder ログイン | ブラウザーを開いて操作を待つ。手動ペアリング URL は明示オプション時のみ表示し、活動記録には保存しない。完了時はアカウント名を表示 |
 | `atc extension` | 拡張 export | 同梱 MV3 拡張を `.atc/browser-extension/` へ書き出しパスを表示。login・ネットワーク不要。`atc login` と同一の export 処理。`--json` は `{path, files}` |
 | `atc logout` | 資格情報破棄 | 削除した credential の種別のみ表示 |
 | `atc join <target>` | 問題準備 | target はコンテスト ID(`abc350`)・問題参照(`abc350_a`)・task URL・問題 URL。collection cwd で実行し `<root>/<contest>/` の独立パッケージを生成/更新(§5)。コンテスト指定で配下全問題を一括準備。終了済みコンテストは `/register` POST を投げず practice として扱う(§5)。次は `atc test` と案内 |
 | `atc get [problem]` | 再取得 | `cases/` サンプルと `problem.json` 制約の更新。`src/<label>.<ext>`・ユーザーケースは保持。差分があれば変更ファイル一覧 |
-| `atc test [problem] [--case N] [--timeout SEC] [--verbose\|--list]` | ローカルテスト | ファイル名つきの判定一覧と全失敗の入力・期待出力・stdout・stderr・再実行コマンド。単独ケースまたは `--verbose` は成功分も表示し、`--list` は実行・結果更新なしで入出力を表示。contest project 内で `cargo build --bin <label>`。既定 timeout 30 秒 |
-| `atc test [problem] --prepare [--dependencies-only]` | 競技前のビルド準備 | 選択した 1 問題をテストと同じ Cargo 設定でビルド。依存のみを指定した collection では選択済み Rust 環境から生成した一時パッケージをビルド。問題指定時とコンテスト内では `cargo fetch` を実行 |
+| `atc test [problem] [--case N] [--timeout SEC] [--verbose\|--list]` | ローカルテスト | ファイル名つきの判定一覧と全失敗の入力・期待出力・stdout・stderr・再実行コマンド。単独ケースまたは `--verbose` は成功分も表示し、`--list` は実行・結果更新なしで入出力を表示。runtime で実行系が分かれる: Rust は contest project 内で `cargo build --bin <label>`、Python/PyPy は構文確認のうえ各ケースを選択 interpreter の個別プロセスで実行(§0.3)。既定 timeout 30 秒 |
+| `atc test [problem] --prepare [--dependencies-only]` | 競技前のビルド準備 | 選択した 1 問題をテストと同じ実行系で準備。Rust は選択した 1 問題をテストと同じ Cargo 設定でビルドし、依存のみを指定した collection では選択済み Rust 環境から生成した一時パッケージをビルド、問題指定時とコンテスト内では `cargo fetch` を実行。Python/PyPy は選択ソースの構文確認のみで、`--dependencies-only` は適用外(§0.3) |
 | `atc submit [problem] [--language PATTERN]` | 提出と結果確認 | `src/<label>.<ext>` を提出 → Turnstile が必要ならブラウザー handoff で公式フォームを準備(未送信) → 判定結果(AC/WA/…と実行時間)と結果ページ URL を表示。`--language` 省略時は `.atc/config.json` の `language`、既定は runtime 由来(§0.4) |
 
 - `atc submit` の提出 ID 特定契約(#768): baseline 取得 → POST →
@@ -286,7 +289,8 @@ help を表示する。
   ID は存在せず、同一 task・言語・サイズの外部提出(ブラウザ等、
   per-task lock の対象外)は区別できない。この限界を利用者向け
   エラーメッセージにも明示する。
-- 提出前に公式フォームで対象タスクを照合し、版付きの Rust とその
+- 提出前に公式フォームで対象タスクを照合し、版付きの公式言語
+  (Rust・CPython・PyPy の選択 runtime に対応するもの、§0.4)とその
   言語 ID を一意に確定する。CLI は対象・ソース・言語を表示して進み、
   TUI は確認した対象・ソース・言語に固定する。送信直前にソースを
   再確認し、確認済みのソースや言語 ID が変わった場合は未送信で停止する。
@@ -463,9 +467,11 @@ contest project のファイル群から再構成できる)。
 
 ```text
 .atc/
-  config.json         # 設定(チーム共有のため gitignore しない)
+  config.json         # 設定(runtime/language を含む。チーム共有のため gitignore しない)
   template.rs         # 新規解答の Rust 雛形(チーム共有のため gitignore しない)
+  template.py         # 新規解答の Python 雛形(チーム共有のため gitignore しない)
   rust.toml           # 競技用 Rust の利用者設定
+  python.toml         # 競技用 Python interpreter の利用者設定(任意)
   bridge.json         # loopback bridge の port/service token(0600)
   credentials/
     session.json      # REVEL_SESSION 等(0600)
@@ -483,7 +489,8 @@ contest project のファイル群から再構成できる)。
   ネイティブツールから常に利用できる。
 - `.atc/.gitignore` は `credentials/` `bridge.json` `activities/`
   `results/` `cache/` `workspace.lock` `submit/` を除外する。
-  `config.json`、`template.rs`、`rust.toml` は Git で共有できる。
+  `config.json`、`template.rs`/`template.py`、`rust.toml`/
+  `python.toml` は Git で共有できる。
 - `activities/<pid>-<seq>.json`・`results/<contest>/<task>.json`・
   submit ロックは `(contest, task)` の複合 identity でキー付けし、
   同名 label を持つ別コンテストと衝突しない(ファイル名は公式
@@ -500,28 +507,37 @@ contest project のファイル群から再構成できる)。
 
 ### 5.5 join / get の契約
 
-- `atc init [dir]` は collection(または standalone contest)直下に
-  `.atc/` を生成する。`Cargo.toml`・`src/`・`cases/` は生成しない。
+- `atc init [dir] [--language rust|python|pypy]` は collection
+  (または standalone contest)直下に `.atc/` を生成する。
+  `Cargo.toml`・`src/`・`cases/` は生成しない。
   祖先に `.atc/` がある場合は既存 workspace 内とみなし拒否する。
-  既定の `.atc/template.rs` は欠落時だけ配置するため、既存 workspace
-  のルートでも `atc init` を再実行して追加できる。
+  runtime の解答テンプレート(`template.rs` または `template.py`)は
+  欠落時だけ配置するため、既存 workspace のルートでも `atc init` を
+  再実行して追加できる。`--language` は `.atc/config.json` の
+  `runtime` を保存し、保存済み runtime と矛盾する再指定は拒否する
+  (§0.1)。
 - `atc join <target>` は contest package を `<root>/<contest>/` に
   生成/更新する。全問題 join は tasks 表の公式識別子で label を
-  決め、問題ごとに `src/<label>.rs`(解答雛形)と
-  `cases/<label>/`(`sample_N.*` + `problem.json`)と `[[bin]]` を
-  作る。単一問題 join はそのコンテスト package と選択問題のみを
+  決め、問題ごとに `src/<label>.<ext>`(解答雛形。Rust は `.rs`、
+  Python/PyPy は `.py`、§0.2)と
+  `cases/<label>/`(`sample_N.*` + `problem.json`)を
+  作る。Rust ではさらに `[[bin]]` を作る。単一問題 join はその
+  コンテスト package と選択問題のみを
   作る/更新する。task はコンテスト公式 task 表に列挙されている
   ものに限り、表に無い task ID は推測で文面を取りに行かず明示的に
-  失敗する。既存の `src/<label>.rs`・ユーザーケース・マニフェスト
+  失敗する。既存の `src/<label>.<ext>`・ユーザーケース・マニフェスト
   内容は上書きしない。
 - CLI の全問題・単問 join と TUI の join・Watch-Join は同一経路で、
-  書き込み前に workspace の `.atc/template.rs` を一度読み込む。
+  書き込み前に workspace の runtime に対応する解答テンプレート
+  (`.atc/template.rs` または `.atc/template.py`)を一度読み込む。
   新規解答にその UTF-8 の内容をそのまま複製する。欠落時は組込みの
   既定値を使い、読み取り不能・不正 UTF-8・非通常ファイル・リンクは
   コンテストの書き込み前にエラーにする。
   `nvim .atc/template.rs` → `atc join abc350` → `nvim abc350/src/a.rs`
-  の順で新しい解答に反映できる。空ファイルを含む既存解答を保持し、
-  生成後は contest 単体で Cargo を実行できる(§5.2)。
+  (Python では `template.py` → `src/a.py`)の順で新しい解答に反映
+  できる。空ファイルを含む既存解答を保持し、Rust では生成後は
+  contest 単体で Cargo を実行できる(§5.2)。Python contest は Cargo
+  ファイルを持たず、`src/<label>.py` を直接実行できる(§0.2)。
 - 新規コンテストは [公式 Rust 環境](rust-environment.md) を解決し、
   `rust-toolchain.toml`、`Cargo.toml`、`Cargo.lock`、`.cargo/config.toml` を
   揃える。公式検証結果は `.atc/cache/rust-environment.json` に置き、
@@ -993,7 +1009,11 @@ release-3.2.0 での契約変更:
   Recent Submissions(Overlay を開いた時のみ fetch、TTL 2 分)、
   Rate Calculator(オフライン純粋計算、`src/rating.rs`)。
 - **Settings Overlay**(`,` / Palette): `config.json` へ atomic 保存、
-  実行中 TUI と以後の CLI に即時反映。
+  実行中 TUI と以後の CLI に即時反映。runtime の選択肢は workspace
+  の言語系統で決まり、Python/PyPy workspace では CPython↔PyPy の
+  runtime 切替を、Rust workspace では build profile を表示する
+  (§0.1)。runtime を変えると `language` override は同時に解除され、
+  提出言語は新 runtime の既定へ戻る。
 - **Command Palette**(`Ctrl+P` / `:`): fuzzy 検索・カテゴリタグ・
   全操作へのジャンプ。
 - Modal: Join、Submit Confirm(未 PASS 時は警告バッジ)、Doctor、

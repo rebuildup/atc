@@ -1,6 +1,21 @@
 # ABC081 B：サンプルで誤答を見つける
 
-[README](../README.md) の「すぐ試す」で用意した `atcoder` 直下から進めます。この練習にはログインも実際の提出も要りません。[問題文](https://atcoder.jp/contests/abc081/tasks/abc081_b?lang=ja) を自力で解くなら、下の解答例は開かずに `abc081/src/b.rs` を編集してください。
+[README](../README.md) の「すぐ試す」で用意した `atcoder` 直下から進めます。この練習にはログインも実際の提出も要りません。[問題文](https://atcoder.jp/contests/abc081/tasks/abc081_b?lang=ja) を自力で解くなら、下の解答例は開かずに `abc081/src/b.rs`（Python なら `abc081/src/b.py`）を編集してください。
+
+## Python（CPython / PyPy）で練習する場合
+
+Rust を入れずに Python で進めるには、最初に runtime を選んで作業場を作ります。
+
+```sh
+mkdir atcoder-python && cd atcoder-python
+atc init --language python    # PyPy なら --language pypy
+atc doctor                    # python-runtime 項目で interpreter と実測版を確認
+atc join abc081_b
+nvim abc081/src/b.py
+atc test abc081/abc081_b
+```
+
+`atc init` は `.atc/template.py` を配置し、`join` は `abc081/src/b.py` を生成します。Cargo ファイルは一切作られません。テストは選択した interpreter が各ケースを個別プロセスで実行し、判定・結果の記録・TUI 表示は Rust と同じ契約です。`python` は CPython、`pypy` は PyPy を意味し、TUI の設定（`,`）で CPython ↔ PyPy を切り替えると同じ `.py` 解答をそのまま試せます（過去のテスト結果は runtime が変わると「古い結果」として区別されます）。interpreter の場所を変えたいときは `.atc/python.toml` に `interpreter` を書きます。以下の Rust の手順は、runtime が `rust`（既定）の作業場のものです。
 
 まだ `join` していない場合だけ、README の手順で `.atc/template.rs` を編集してから B を取得できます。取得済みなら雛形の操作は飛ばしてください。再度 `join` しても既存の解答は置き換わりません。下の解答例は練習用の新しい作業場でだけ使います。
 
@@ -70,9 +85,15 @@ atc test abc081/abc081_b --case 2
 
 公式サンプルを壊したときは `atc get abc081/abc081_b` で戻し、`--list` で確認します。`extra.in` と `extra.out` は残ります。公式名の `sample_N.in` / `sample_N.out` に書いた独自データは再取得で失われるので、自作ケースには使わないでください。
 
-## atc を介さず Cargo で切り分ける
+## atc を介さず直接実行して切り分ける
 
-`abc081` に移動します。このフォルダーは単独の Cargo プロジェクトです。macOS・Linux のシェルなら次のように実行できます。
+Python/PyPy の作業場では、Cargo の代わりに選択した interpreter で直接実行できます（`abc081` に移動して実行）。
+
+```sh
+python3 src/b.py < cases/b/sample_1.in    # CPython。PyPy なら pypy3
+```
+
+Rust の作業場は `abc081` が単独の Cargo プロジェクトなので、macOS・Linux のシェルなら次のように実行できます。
 
 ```sh
 cargo run --locked --quiet --bin b < cases/b/sample_1.in
