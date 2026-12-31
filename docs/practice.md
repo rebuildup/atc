@@ -15,7 +15,9 @@ nvim abc081/src/b.py
 atc test abc081/abc081_b
 ```
 
-`atc init` は `.atc/template.py` を配置し、`join` は `abc081/src/b.py` を生成します。Cargo ファイルは一切作られません。テストは選択した interpreter が各ケースを個別プロセスで実行し、判定・結果の記録・TUI 表示は Rust と同じ契約です。`python` は CPython、`pypy` は PyPy を意味し、TUI の設定（`,`）で CPython ↔ PyPy を切り替えると同じ `.py` 解答をそのまま試せます（過去のテスト結果は runtime が変わると「古い結果」として区別されます）。interpreter の場所を変えたいときは `.atc/python.toml` に `interpreter` を書きます。以下の Rust の手順は、runtime が `rust`（既定）の作業場のものです。
+`atc init` は `.atc/template.py` を配置し、`join` は `abc081/src/b.py` を生成します。Cargo ファイルは一切作られません。テストは選択した interpreter が各ケースを個別プロセスで実行し、判定・結果の記録・TUI 表示は Rust と同じ契約です。`python` は CPython、`pypy` は PyPy を意味します。同じ `.py` 解答で CPython と PyPy を試し分けるには、TUI で問題を選んで `v` の variant 選択、または CLI で `atc test abc081/abc081_b@pypy` のように runtime を明示します（選択は `.atc/selections.json` に記録され、別 variant の過去の結果とは独立です）。interpreter の場所を runtime 別に変えたいときは `.atc/python.toml` の `[interpreter]` に書きます。以下の Rust の手順は、runtime が `rust`（既定）の解答 variant のものです。
+
+Rust の作業場をそのまま使い、この問題だけ Python で解き直すこともできます。`atc join abc081_b --language python` で `abc081/src/b.py` が追加され（既存の `b.rs` は残ります）、`atc test abc081/abc081_b@python` でその variant だけを試せます。
 
 まだ `join` していない場合だけ、README の手順で `.atc/template.rs` を編集してから B を取得できます。取得済みなら雛形の操作は飛ばしてください。再度 `join` しても既存の解答は置き換わりません。下の解答例は練習用の新しい作業場でだけ使います。
 
@@ -87,13 +89,13 @@ atc test abc081/abc081_b --case 2
 
 ## atc を介さず直接実行して切り分ける
 
-Python/PyPy の作業場では、Cargo の代わりに選択した interpreter で直接実行できます（`abc081` に移動して実行）。
+Python/PyPy の variant では、Cargo の代わりに選択した interpreter で直接実行できます（`abc081` に移動して実行）。
 
 ```sh
 python3 src/b.py < cases/b/sample_1.in    # CPython。PyPy なら pypy3
 ```
 
-Rust の作業場は `abc081` が単独の Cargo プロジェクトなので、macOS・Linux のシェルなら次のように実行できます。
+Rust の variant を持つコンテストは `abc081` が Cargo プロジェクトなので、macOS・Linux のシェルなら次のように実行できます。
 
 ```sh
 cargo run --locked --quiet --bin b < cases/b/sample_1.in

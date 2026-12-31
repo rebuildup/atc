@@ -6,7 +6,7 @@
 | --- | --- |
 | atc を入れる・更新する | [インストールと更新](install.md) |
 | 解答を書いて直す・自作ケースを足す | [ABC081 B の練習](practice.md)（Rust / Python） |
-| Python（CPython / PyPy）で解く・runtime を選ぶ | [インストール](install.md) の Python 節・[ワークスペース設定](settings.md) の `runtime` |
+| Python（CPython / PyPy）で解く・問題ごとの variant を選ぶ | [インストール](install.md) の Python 節・[CLI](cli.md) の variant 解決・[ワークスペース設定](settings.md) の `runtime` |
 | コマンドの引数や対象を調べる | [CLI リファレンス](cli.md) |
 | エディターと並べてテスト結果を読む | [TUI の操作](tui.md) |
 | 実行や見た目の設定を変える | [ワークスペース設定](settings.md) |
