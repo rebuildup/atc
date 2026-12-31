@@ -27,7 +27,7 @@ pub(crate) fn render(
         return;
     };
     let key = entry.key();
-    let results = state.results.get(&key).and_then(|r| r.test.as_ref());
+    let results = state.results.get(&key).and_then(|r| r.selected_test(entry));
     let results = results.map_or(&[][..], |test| test.cases.as_slice());
     if detail.cases.is_empty() && results.is_empty() {
         return;
@@ -276,6 +276,7 @@ mod tests {
             ProblemResults {
                 test: Some(TestResultFile {
                     all_pass: true,
+                    runtime: String::new(),
                     provenance: None,
                     updated_at_ms: 0,
                     cases: vec![CaseResult {

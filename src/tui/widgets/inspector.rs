@@ -71,7 +71,7 @@ pub(crate) fn render(
         let summary = state
             .results
             .get(&key)
-            .and_then(|r| r.test.as_ref())
+            .and_then(|r| r.selected_test(entry))
             .map_or_else(
                 || format!("{} cases", entry.info.samples),
                 |test| {
@@ -287,12 +287,7 @@ fn compact(
     ));
     // Verdict pills row from the rail summary.
     let mut pills = Vec::new();
-    if state
-        .results
-        .get(&key)
-        .and_then(|r| r.test.as_ref())
-        .is_some()
-    {
+    if state.test_result(&key).is_some() {
         let badge = state.test_label(&key);
         pills.push(pill(badge, badge, theme));
     }

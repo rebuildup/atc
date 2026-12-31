@@ -1,15 +1,23 @@
 //! Python/PyPy interpreter resolution for `atc test`, `atc test
 //! --prepare`, and `atc doctor` (design doc §0.3).
 //!
-//! The workspace selects an interpreter through `.atc/python.toml`'s
-//! optional `interpreter` key — a single executable name or path, no
-//! shell strings, arguments, or command templates. Unset, `CPython`
-//! discovers `python` then `python3` on `PATH`; `PyPy` discovers
-//! `pypy3` then `pypy`. The first resolvable candidate is verified by
-//! `sys.implementation.name` and version: a wrong implementation, an
-//! unlaunchable executable, or Python 2 is an explicit failure, and
-//! atc never falls back to a different implementation.
+//! The workspace selects an interpreter through `.atc/python.toml`
+//! (design doc §0.3): the `[interpreter]` table's per-runtime
+//! `python = "..."` / `pypy = "..."` keys pin one executable name or
+//! path each — no shell strings, arguments, or command templates.
+//! The legacy top-level `interpreter = "..."` string remains for
+//! compatibility: its executable is probed and the value applies to
+//! the *matching* runtime only (`cpython` → `python`, `pypy` →
+//! `pypy`), while the other runtime falls back to PATH discovery. A
+//! legacy value that cannot be resolved or probed fails with repair
+//! guidance. Unset, `CPython` discovers `python` then `python3` on
+//! `PATH`; `PyPy` discovers `pypy3` then `pypy`. The first resolvable
+//! candidate is verified by `sys.implementation.name` and version: a
+//! wrong implementation, an unlaunchable executable, or Python 2 is
+//! an explicit failure, and atc never falls back to a different
+//! implementation.
 
+mod config;
 mod probe;
 
 use std::collections::HashMap;
@@ -18,9 +26,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use crate::error::{AppError, Result, io};
+use crate::error::{AppError, Result};
 use crate::state::WorkspaceRoot;
-use crate::workspace::boundary;
 use crate::workspace::runtime::Runtime;
 
 use self::probe::eval;
@@ -142,51 +149,6 @@ pub fn matches_official(runtime: Runtime, interpreter: &Interpreter) -> bool {
     interpreter.pypy_version.as_deref() == Some(pypy_expected)
 }
 
-/// Reads `.atc/python.toml`'s optional `interpreter` value. Missing
-/// file or key means `None` (default discovery); malformed TOML or a
-/// non-string value is refused — atc never guesses.
-///
-/// # Errors
-///
-/// I/O failures, malformed TOML, non-string `interpreter`.
-fn configured(root: &WorkspaceRoot) -> Result<Option<String>> {
-    let path = root.atc_dir().join("python.toml");
-    boundary::reject_linked_components(&root.root, &path)?;
-    let text = match fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(io(&path, e)),
-    };
-    let doc = text.parse::<toml_edit::DocumentMut>().map_err(|e| {
-        AppError::usage(format!(
-            "{} is malformed ({e}); fix the TOML or remove the file",
-            path.display()
-        ))
-    })?;
-    match doc.as_table().get("interpreter") {
-        None => Ok(None),
-        Some(item) => item.as_str().map(str::to_owned).map(Some).ok_or_else(|| {
-            AppError::usage(format!(
-                "`interpreter` in {} must be a single executable name or path string",
-                path.display()
-            ))
-        }),
-    }
-}
-
-/// Candidate executable names in priority order: the configured
-/// value alone, or the runtime defaults.
-fn candidates(root: &WorkspaceRoot, runtime: Runtime) -> Result<Vec<String>> {
-    if let Some(spec) = configured(root)? {
-        return Ok(vec![spec]);
-    }
-    Ok(match runtime {
-        Runtime::Python => vec!["python".to_owned(), "python3".to_owned()],
-        Runtime::Pypy => vec!["pypy3".to_owned(), "pypy".to_owned()],
-        Runtime::Rust => Vec::new(),
-    })
-}
-
 /// Resolves one candidate to an executable path: a path-like spec
 /// (absolute or containing a separator) resolves against the atc
 /// root; a bare name searches `PATH`.
@@ -250,7 +212,7 @@ pub fn resolve(root: &WorkspaceRoot, runtime: Runtime) -> Result<Interpreter> {
             "the `rust` runtime has no Python interpreter",
         ));
     }
-    let specs = candidates(root, runtime)?;
+    let specs = config::candidates(root, runtime)?;
     for spec in &specs {
         let Some(program) = resolve_spec(root, spec) else {
             continue;
@@ -258,9 +220,10 @@ pub fn resolve(root: &WorkspaceRoot, runtime: Runtime) -> Result<Interpreter> {
         return verify(root, runtime, program, spec);
     }
     Err(AppError::env(format!(
-        "no {} interpreter found (tried {}); install one or set `interpreter` in {}",
+        "no {} interpreter found (tried {}); install one or set `[interpreter] {} = \"...\"` in {}",
         runtime.as_str(),
         specs.join(", "),
+        runtime.as_str(),
         root.atc_dir().join("python.toml").display()
     )))
 }
@@ -384,7 +347,7 @@ fn disk_identity(program: &Path) -> Option<String> {
 /// resolves or metadata cannot be read — the caller treats that as
 /// "environment unknown", never as a cache hit.
 fn resolution_identity(root: &WorkspaceRoot, runtime: Runtime) -> Option<String> {
-    for spec in candidates(root, runtime).ok()? {
+    for spec in config::candidates(root, runtime).ok()? {
         let Some(program) = resolve_spec(root, &spec) else {
             continue;
         };

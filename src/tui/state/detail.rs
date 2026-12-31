@@ -42,19 +42,23 @@ impl AppState {
     /// Enter/Space: expands every sample case, or collapses all when
     /// every case is already expanded.
     pub fn toggle_all_cases(&mut self) {
-        let Some(test) = self
-            .selected_entry()
-            .and_then(|entry| self.results.get(&entry.key()))
-            .and_then(|record| record.test.as_ref())
-        else {
-            return;
+        let indices: Vec<usize> = {
+            let Some(entry) = self.selected_entry() else {
+                return;
+            };
+            let Some(test) = self
+                .results
+                .get(&entry.key())
+                .and_then(|record| record.selected_test(entry))
+            else {
+                return;
+            };
+            test.cases
+                .iter()
+                .filter(|c| c.pass)
+                .map(|c| c.case)
+                .collect()
         };
-        let indices: Vec<usize> = test
-            .cases
-            .iter()
-            .filter(|c| c.pass)
-            .map(|c| c.case)
-            .collect();
         if indices.is_empty() {
             return;
         }

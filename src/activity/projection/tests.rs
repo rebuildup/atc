@@ -25,6 +25,7 @@ fn sample_results() -> ProblemResults {
     ProblemResults {
         problem: "abc350/abc350_a".to_owned(),
         test: Some(TestResultFile {
+            runtime: String::new(),
             provenance: None,
             all_pass: true,
             cases: vec![CaseResult {
@@ -50,10 +51,12 @@ fn sample_results() -> ProblemResults {
             route: "Chrome extension (Turnstile) → https://atcoder.jp/contests/abc350/submit"
                 .to_owned(),
             language: "Rust".to_owned(),
+            runtime: "rust".to_owned(),
             url: "https://atcoder.jp/contests/abc350/submissions/12345678".to_owned(),
             elapsed_ms: 900,
             at_ms: 1_700_000_001_000,
         }],
+        tests: std::collections::BTreeMap::new(),
         updated_at_ms: 1_700_000_001_000,
     }
 }

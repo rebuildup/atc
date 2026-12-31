@@ -287,6 +287,21 @@ impl AppState {
             .unwrap_or(&TestStatus::Unverified)
     }
 
+    /// Latest test entry for `key`'s problem under its *selected*
+    /// variant (design doc §0.5): the per-runtime `tests` map entry,
+    /// or the legacy single slot for pre-variant files.
+    pub(crate) fn test_result(
+        &self,
+        key: &str,
+    ) -> Option<&crate::activity::results::TestResultFile> {
+        let (contest, task) = key.split_once('/')?;
+        let problem = self
+            .problems
+            .iter()
+            .find(|p| p.info.contest == contest && p.info.task == task)?;
+        self.results.get(key)?.selected_test(problem)
+    }
+
     pub fn test_label(&self, key: &str) -> &str {
         match self.test_status(key) {
             TestStatus::Stale => "STALE",
@@ -294,13 +309,7 @@ impl AppState {
             TestStatus::Partial => "PARTIAL",
             TestStatus::FullWithPartialRerun => "PASS*",
             TestStatus::Full => "PASS",
-            TestStatus::Failed(_)
-                if self
-                    .results
-                    .get(key)
-                    .and_then(|r| r.test.as_ref())
-                    .is_some_and(|t| t.cases.is_empty()) =>
-            {
+            TestStatus::Failed(_) if self.test_result(key).is_some_and(|t| t.cases.is_empty()) => {
                 "UNRUN"
             }
             TestStatus::Failed(code) => code,
