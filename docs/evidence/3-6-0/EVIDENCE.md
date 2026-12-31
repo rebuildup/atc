@@ -63,8 +63,8 @@ v3.5.0 では言語ごとに別収集・別作業場が必要だったが、3.6.
 - `.atc/credentials/session.json` を v3.5.0 検証用作業場から複製 → `atc doctor` で `ok session credential stored` / `ok atcoder session live`。
 - `atc extension` で 3.6.0 拡張を `ws-mixed/.atc/browser-extension` にエクスポート（`logs/E-extension.txt`）。専用 Chrome for Testing を同プロファイル・`--load-extension=ws-mixed/.atc/browser-extension` で再起動（pid 69750。旧 3.5.0 拡張の Chrome pid 15256/54467 は当該検証用に自分で起動した PID のみ終了）。
 - 提出前 baseline: `https://atcoder.jp/contests/abc350/submissions/me` は既存 1 件（abc350_a Rust AC、`logs/E-submissions-before.txt`）。
-- `atc submit abc350/abc350_b@python`（`--language` なし）→ `error: not sent: submission uses a .py source; use --language python or an exact official CPython name`（`logs/E-submit-b-python.txt`）。`.py` は python/pypy 両 runtime で使えるため公式言語を一意に決められず fail-closed。
-- `atc submit abc350/abc350_b@python --language python` → `submit target: ... b.py · Python (CPython 3.13.7) (ID 6082)` → handoff 待機 → 拡張が公式フォームを記入・読み戻し検証 → `prepared in the browser, NOT sent`（`logs/E-submit-b-python-2.txt`）。
+- `atc submit abc350/abc350_b@python`（`--language` なし）→ 初回検証（`7f18255`）では `error: not sent: submission uses a .py source; use --language python or an exact official CPython name`（`logs/E-submit-b-python.txt`）。原因は init が書く `config.language="rust"`（root runtime の既定値）が variant 解決後も override として効き、Python variant の submit を全て fail-closed にしていた実装不具合。`7bf8cd2` で「language が workspace runtime の pinned selector と一致する場合は init 既定値として variant runtime へ委譲」に修正し、`@python`/`@pypy`/`@rust` がフラグ無しで `Python (CPython 3.13.7) ID 6082` / `Python (PyPy 3.11-v7.3.20) ID 6083` / Rust を一意解決することを release binary で再確認済み。
+- `atc submit abc350/abc350_b@python`（修正後）→ `submit target: ... b.py · Python (CPython 3.13.7) (ID 6082)` → handoff 待機 → 拡張が公式フォームを記入・読み戻し検証 → `prepared in the browser, NOT sent`（`logs/E-submit-b-python-2.txt`、`--language python` 明示版の記録。フラグ省略版も同一 plan に到達することを確認）。
 - CDP でフォーム実測（`logs/E-form-fields.txt`、`submit-form-360-python.webp`）:
   - `select-task` = `abc350_b`（B - Dentist Aoki）
   - `data.LanguageId` = `6082` = **Python (CPython 3.13.7)** — 選択 variant の runtime に一致
