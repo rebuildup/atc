@@ -303,6 +303,35 @@ pub(crate) fn env_identity_for(project: &WorkspaceRoot, runtime: Runtime) -> Opt
     crate::workspace::python::fingerprint(project, runtime)
 }
 
+/// Attributes a legacy single-slot record to the variant runtime
+/// whose current input snapshot reproduces the stored fingerprint
+/// (design doc §0.5). Returns the runtime only on a *unique* match:
+/// zero matches mean the source, cases, or interpreter changed since
+/// the run, and multiple matches mean the record cannot be told
+/// apart — in both cases the caller keeps the legacy slot
+/// unattributed instead of guessing. Never fabricates provenance.
+pub(super) fn legacy_runtime(
+    project: &WorkspaceRoot,
+    problem: &ProblemRef,
+    legacy: &TestResultFile,
+) -> Option<Runtime> {
+    let fingerprint = legacy.provenance.as_ref()?.fingerprint.as_ref()?;
+    let mut matched = None;
+    for runtime in [Runtime::Rust, Runtime::Python, Runtime::Pypy] {
+        let env = env_identity_for(project, runtime);
+        let Ok(snapshot) = snapshot_with_env(problem, runtime, None, env.as_deref()) else {
+            continue;
+        };
+        if &snapshot.fingerprint == fingerprint {
+            if matched.is_some() {
+                return None;
+            }
+            matched = Some(runtime);
+        }
+    }
+    matched
+}
+
 /// Interpreter identity bound into Python test fingerprints
 /// (design doc §0.4) under the problem's *resolved* variant;
 /// `None` for Rust-family variants and unresolvable variants.

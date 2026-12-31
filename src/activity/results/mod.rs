@@ -259,23 +259,26 @@ pub(crate) fn record_test(
     Ok(())
 }
 
-/// Moves a legacy single-slot `test` into `tests` under the problem's
-/// resolved variant runtime so per-variant reads and writes see it
-/// (design doc §0.5). The fingerprint check still validates
-/// freshness, so a misattributed record degrades to `Stale`, never a
-/// borrowed `Full`. Problems whose variant cannot be resolved keep
-/// the legacy slot untouched.
+/// Moves a legacy single-slot `test` into `tests` under the variant
+/// runtime its stored fingerprint uniquely identifies (design doc
+/// §0.5). Attribution depends only on provenance evidence — never on
+/// the currently resolved variant or execution order — so a v3.5.0
+/// Rust PASS survives a first `test @python` run. Records that match
+/// no variant, match several, or carry no fingerprint stay in the
+/// `test` slot unattributed: preserved on disk, never shown as
+/// another variant's result once `tests` exists.
 fn migrate_legacy(results: &mut ProblemResults, project: &WorkspaceRoot, problem: &ProblemRef) {
-    if !results.tests.is_empty() || results.test.is_none() {
-        return;
-    }
-    let Ok(runtime) = crate::workspace::variant::resolve(
-        project,
-        problem,
-        crate::workspace::variant::VariantRequest::default(),
-    ) else {
+    let Some(legacy) = results.test.as_ref() else {
         return;
     };
+    let Some(runtime) = provenance::legacy_runtime(project, problem, legacy) else {
+        return;
+    };
+    // A `tests` entry for the attributed runtime is newer evidence;
+    // the legacy slot stays put rather than overwriting it.
+    if results.tests.contains_key(runtime.as_str()) {
+        return;
+    }
     if let Some(legacy) = results.test.take() {
         results.tests.insert(runtime.as_str().to_owned(), legacy);
     }

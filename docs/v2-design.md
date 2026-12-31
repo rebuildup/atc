@@ -131,9 +131,17 @@ root `config.json` の `runtime` は新規解答の既定値に役割を限定
 - `.atc/results/<contest>/<task>.json` は `tests` を runtime 別
   の map(`rust`/`python`/`pypy` → TestResultFile)へ拡張し、
   `submits` 履歴は共有のまま各 entry に `runtime` を記録する。
-  旧 `test` 単一スロットは読み込み時に問題の解決 variant へ写し、
-  既存 fingerprint 照合で鮮度を判定する(別 runtime の結果は
-  env 不一致で自然に stale になる)。
+  旧 `test` 単一スロットの帰属は保存済み provenance fingerprint
+  を各 variant の現行 snapshot と照合して決める: 一意に一致
+  した variant の `tests` エントリへ写し、一致ゼロ・複数・
+  fingerprint 非所持の記録は帰属不能として `test` スロットに
+  保全する(未帰属・未検証のまま破棄・上書き・他 variant への
+  誤帰属をしない)。帰属は実行順や現在の選択設定に依存せず、
+  provenance の捏造もしない。`tests` map が存在する間、読み
+  出しは `tests` のみを見て旧スロットを他 variant の根拠に
+  しない。帰属判定は `record_test` の書き込み経路で行うため、
+  帰属不能→後に帰属可能へ変化した記録は次回の test 実行まで
+  未検証のまま保全される(過剰に信用しない方向にのみ倒れる)。
 - TestResultFile の provenance fingerprint は v3.5.0 の契約を
   維持し、runtime・interpreter identity・ソース・ケースを束縛
   する。異なる variant の PASS/STALE/UNVERIFIED は互いに独立
