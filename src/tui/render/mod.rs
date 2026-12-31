@@ -32,7 +32,7 @@ pub(crate) fn render(frame: &mut Frame, state: &AppState) -> Rects {
 
     header::render(frame, rects.header, &mut rects, state, &theme);
     jobs_strip(frame, rects.jobs, state, &theme, &jobs);
-    rail::render(frame, rects.rail, state, &theme, bp);
+    rail::render(frame, rects.rail, state, &theme, bp, &mut rects.rail_badges);
     rects.inspector_scroll = inspector::render(frame, rects.inspector, state, &theme, bp);
     footer::render(frame, rects.footer, &mut rects, state, &theme);
 
@@ -73,6 +73,7 @@ pub(crate) fn render(frame: &mut Frame, state: &AppState) -> Rects {
                 browser_url.is_some(),
             );
         }
+        Overlay::VariantPicker { .. } => modals::render_variant_picker(frame, area, state, &theme),
         Overlay::Doctor => modals::render_doctor(frame, area, state, &theme),
         Overlay::RustUpdate { result, scroll, .. } => {
             modals::render_rust_update(frame, area, state, &theme, result.as_ref(), *scroll);

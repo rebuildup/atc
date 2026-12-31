@@ -56,6 +56,7 @@ impl PendingJoin {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn needs_new_package(&self, root: &WorkspaceRoot) -> bool {
         needs_scaffold(&contest_dir_for(root, self.contest()))
     }
@@ -71,6 +72,7 @@ pub(super) fn commit_joins(
     root: &WorkspaceRoot,
     pending: PendingJoin,
     contest_env: Option<&ContestEnv>,
+    variant: Option<crate::workspace::runtime::Runtime>,
 ) -> Result<Vec<JoinedProblem>> {
     // A pre-#774 flat-layout root is detected and refused, never
     // migrated or mixed with new-layout contest packages; its bytes
@@ -79,6 +81,11 @@ pub(super) fn commit_joins(
         return Err(super::legacy_layout_error(root));
     }
     let _lock = lock_state(root)?;
+    // A single-problem join carrying an explicit `--language` records
+    // that variant as the problem's selection once the commit
+    // succeeds (design doc §0.1/§0.2). Contest joins and
+    // language-less joins never rewrite existing selections.
+    let single_problem = matches!(pending, PendingJoin::Problem { .. });
     let (contest, items) = match pending {
         PendingJoin::Contest { contest, items } => (contest, items),
         PendingJoin::Problem {
@@ -95,7 +102,11 @@ pub(super) fn commit_joins(
             }],
         ),
     };
-    let runtime = crate::workspace::runtime::resolve(root)?;
+    // The variant for new answers: an explicit `--language`/join
+    // override wins; otherwise the workspace `runtime` is only the
+    // default (design doc §0.1). Existing problems keep their own
+    // variants either way.
+    let runtime = variant.map_or_else(|| crate::workspace::runtime::resolve(root), Ok)?;
     let ext = runtime.family().extension();
     let contest_dir = contest_dir_for(root, &contest);
     check_standalone_contest_dir(root, &contest_dir, &contest)?;
@@ -131,23 +142,71 @@ pub(super) fn commit_joins(
     // only) one atomic manifest update registering every needed
     // `[[bin]]`. Python/PyPy packages get no Cargo files at all
     // (design doc §0.2).
+    let results = materialize_all(
+        &contest_dir,
+        &contest,
+        &items,
+        runtime,
+        template.as_ref(),
+        contest_env,
+    )?;
+    // The explicit `--language` of a single-problem join *is* the
+    // user's variant choice: persist it so later bare `test` /
+    // `submit` / TUI keys resolve it without re-specification
+    // (design doc §0.1 rule 1). Written under the same workspace
+    // lock as the materialization.
+    if single_problem
+        && let Some(explicit) = variant
+        && let Some(joined) = results.first()
+        // A statement-only problem never gets a source, so there is
+        // no variant to select — recording one would be a dead entry.
+        && joined.scaffold
+    {
+        crate::workspace::variant::selections::set_locked(
+            root,
+            &format!("{}/{}", joined.contest, joined.task),
+            explicit,
+        )?;
+    }
+    Ok(results)
+}
+
+/// Phase 2 of `commit_joins`: materialize every validated item into
+/// the contest package under the workspace lock. Rust contests get a
+/// Cargo package plus one atomic manifest update registering every
+/// needed `[[bin]]`; Python/PyPy contests get only the directory and
+/// problem bytes (design doc §0.2).
+fn materialize_all(
+    contest_dir: &std::path::Path,
+    contest: &str,
+    items: &[PendingItem],
+    runtime: crate::workspace::runtime::Runtime,
+    template: &str,
+    contest_env: Option<&ContestEnv>,
+) -> Result<Vec<JoinedProblem>> {
+    let ext = runtime.family().extension();
     if runtime.family() == Family::Rust {
-        if let Some(contest_env) = contest_env
-            && needs_scaffold(&contest_dir)
-        {
-            contest_env.create(&contest_dir)?;
+        if let Some(contest_env) = contest_env {
+            if needs_scaffold(contest_dir) {
+                contest_env.create(contest_dir)?;
+            } else if !contest_dir.join("Cargo.toml").exists() {
+                // A Python-family package gaining its first Rust
+                // variant: install the pinned env files without
+                // touching the existing sources (design doc §5.2).
+                contest_env.install(contest_dir)?;
+            }
         }
-        let project = ensure_package(&contest_dir, &contest)?;
+        let project = ensure_package(contest_dir, contest)?;
         let mut results = Vec::new();
         let mut bin_labels = Vec::new();
-        for item in &items {
+        for item in items {
             let scaffold = !is_statement_only(&item.task);
             let materialized = materialize_problem(
                 &project,
                 &item.statement,
                 &item.label,
                 ext,
-                scaffold.then_some(template.as_ref()),
+                scaffold.then_some(template),
             )?;
             // A `[[bin]]` is registered only when a `src/<label>.rs`
             // actually exists — statement-only problems and deleted
@@ -161,7 +220,7 @@ pub(super) fn commit_joins(
                 bin_labels.push(item.label.as_str());
             }
             results.push(joined_row(
-                &contest,
+                contest,
                 &item.task,
                 &item.label,
                 scaffold,
@@ -169,33 +228,33 @@ pub(super) fn commit_joins(
             ));
         }
         ensure_bins(&project.dir, &bin_labels)?;
-        return Ok(results);
+        Ok(results)
+    } else {
+        ensure_python_package(contest_dir, contest)?;
+        let project = ContestProject {
+            dir: contest_dir.to_path_buf(),
+            name: contest.to_owned(),
+        };
+        let mut results = Vec::new();
+        for item in items {
+            let scaffold = !is_statement_only(&item.task);
+            let materialized = materialize_problem(
+                &project,
+                &item.statement,
+                &item.label,
+                ext,
+                scaffold.then_some(template),
+            )?;
+            results.push(joined_row(
+                contest,
+                &item.task,
+                &item.label,
+                scaffold,
+                materialized,
+            ));
+        }
+        Ok(results)
     }
-
-    ensure_python_package(&contest_dir, &contest)?;
-    let project = ContestProject {
-        dir: contest_dir.clone(),
-        name: contest.clone(),
-    };
-    let mut results = Vec::new();
-    for item in &items {
-        let scaffold = !is_statement_only(&item.task);
-        let materialized = materialize_problem(
-            &project,
-            &item.statement,
-            &item.label,
-            ext,
-            scaffold.then_some(template.as_ref()),
-        )?;
-        results.push(joined_row(
-            &contest,
-            &item.task,
-            &item.label,
-            scaffold,
-            materialized,
-        ));
-    }
-    Ok(results)
 }
 
 /// Python/PyPy contest package skeleton: the directory plus a

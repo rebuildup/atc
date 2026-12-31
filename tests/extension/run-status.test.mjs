@@ -301,6 +301,79 @@ test('signature changes on account, verdict and elapsed_ms updates', () => {
     }
 });
 
+test('sample verdicts carry the variant runtime label', () => {
+    // Design doc §0.5: a problem may hold Rust and Python answers;
+    // the chip must say which variant the verdict belongs to.
+    const byProblem = rs.collectMatches({
+        entries: [
+            entry({
+                problems: [
+                    result('abc350/abc350_a', {
+                        test: {
+                            all_pass: true,
+                            runtime: 'pypy',
+                            status: 'full',
+                            updated_at_ms: Date.now(),
+                            cases: [{ case: 1, verdict: 'AC', pass: true, elapsed_ms: 3 }],
+                        },
+                        tests: {
+                            rust: {
+                                all_pass: false,
+                                runtime: 'rust',
+                                status: 'failed',
+                                updated_at_ms: Date.now(),
+                                cases: [{ case: 1, verdict: 'WA', pass: false, elapsed_ms: 4 }],
+                            },
+                            pypy: {
+                                all_pass: true,
+                                runtime: 'pypy',
+                                status: 'full',
+                                updated_at_ms: Date.now(),
+                                cases: [{ case: 1, verdict: 'AC', pass: true, elapsed_ms: 3 }],
+                            },
+                        },
+                    }),
+                ],
+            }),
+        ],
+    });
+    const parts = rs.problemParts(byProblem.get('abc350/abc350_a'));
+    assert.ok(parts.some((p) => p.includes('サンプル全通過（PyPy）')));
+    // A variant flip inside `tests` must invalidate the signature
+    // even when the selected `test` entry is untouched.
+    const s0 = rs.snapshotSignature(byProblem);
+    byProblem.get('abc350/abc350_a').result.tests.rust.all_pass = true;
+    const s1 = rs.snapshotSignature(byProblem);
+    assert.notEqual(s0, s1);
+});
+
+test('submit runtime joins the signature', () => {
+    const mk = (runtime) => ({
+        entries: [
+            entry({
+                problems: [
+                    result('abc350/abc350_a', {
+                        submits: [
+                            {
+                                submission_id: '1',
+                                verdict: 'AC',
+                                runtime,
+                                language: 'Rust',
+                                at_ms: 1000,
+                                elapsed_ms: 10,
+                            },
+                        ],
+                    }),
+                ],
+            }),
+        ],
+    });
+    assert.notEqual(
+        rs.snapshotSignature(rs.collectMatches(mk('rust'))),
+        rs.snapshotSignature(rs.collectMatches(mk('python')))
+    );
+});
+
 test('account attribution: known handle shown, unknown explicitly unattributed', () => {
     // A foreign project's verdict must always carry its account
     // label; silence would let it read as the viewer's own result.

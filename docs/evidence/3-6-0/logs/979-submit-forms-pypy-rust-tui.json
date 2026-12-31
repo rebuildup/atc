@@ -1,0 +1,23 @@
+[
+ {
+  "url": "https://atcoder.jp/contests/abc350/submit",
+  "task": "abc350_a",
+  "lang": "Rust (rustc 1.89.0)",
+  "langId": "6088",
+  "srcLen": 235
+ },
+ {
+  "url": "https://atcoder.jp/contests/abc350/submit",
+  "task": "abc350_a",
+  "lang": "Rust (rustc 1.89.0)",
+  "langId": "6088",
+  "srcLen": 235
+ },
+ {
+  "url": "https://atcoder.jp/contests/abc350/submit",
+  "task": "abc350_a",
+  "lang": "Python (PyPy 3.11-v7.3.20)",
+  "langId": "6083",
+  "srcLen": 186
+ }
+]

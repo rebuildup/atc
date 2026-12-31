@@ -233,13 +233,14 @@ fn python_family_results_record_provenance() {
         let results = dir.path().join(".atc/results/abc081/abc081_b.json");
         let text = fs::read_to_string(&results).expect("results file");
         let value: Value = serde_json::from_str(&text).expect("results json");
-        assert_eq!(value["test"]["all_pass"], true, "{runtime}: {value}");
-        assert_eq!(
-            value["test"]["provenance"]["status"], "full",
-            "{runtime}: {value}"
-        );
+        // Per-variant results live under `tests[runtime]` (design doc
+        // §0.5); the entry binds source+cases+interpreter identity
+        // (§0.4), not just a bare pass flag.
+        let entry = &value["tests"][runtime];
+        assert_eq!(entry["all_pass"], true, "{runtime}: {value}");
+        assert_eq!(entry["provenance"]["status"], "full", "{runtime}: {value}");
         assert!(
-            value["test"]["provenance"]["fingerprint"]
+            entry["provenance"]["fingerprint"]
                 .as_str()
                 .is_some_and(|f| f.len() == 64),
             "{runtime}: {value}"

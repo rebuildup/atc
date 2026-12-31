@@ -46,6 +46,7 @@ fn python_plan_resolves_cpython_and_refuses_other_implementations() {
     let plan = preflight::plan_for_form(
         &root,
         problem.clone(),
+        crate::workspace::runtime::Runtime::Python,
         source.clone(),
         "python",
         &form,
@@ -57,8 +58,16 @@ fn python_plan_resolves_cpython_and_refuses_other_implementations() {
     assert_eq!(plan.runtime, crate::workspace::runtime::Runtime::Python);
     // The PyPy keyword is a different runtime's choice: refused.
     assert!(
-        preflight::plan_for_form(&root, problem.clone(), source.clone(), "pypy", &form, true)
-            .is_err()
+        preflight::plan_for_form(
+            &root,
+            problem.clone(),
+            crate::workspace::runtime::Runtime::Python,
+            source.clone(),
+            "pypy",
+            &form,
+            true
+        )
+        .is_err()
     );
     // Codon — alone or by explicit official name — is never a
     // CPython/PyPy submission (#955).
@@ -66,6 +75,7 @@ fn python_plan_resolves_cpython_and_refuses_other_implementations() {
         preflight::plan_for_form(
             &root,
             problem.clone(),
+            crate::workspace::runtime::Runtime::Python,
             source.clone(),
             "Python (Codon 0.19.3)",
             &form,
@@ -78,5 +88,16 @@ fn python_plan_resolves_cpython_and_refuses_other_implementations() {
         r#"<option value="8003">Python (Codon 0.19.3)</option>"#,
         "",
     );
-    assert!(preflight::plan_for_form(&root, problem, source, "python", &codon_only, true).is_err());
+    assert!(
+        preflight::plan_for_form(
+            &root,
+            problem,
+            crate::workspace::runtime::Runtime::Python,
+            source,
+            "python",
+            &codon_only,
+            true
+        )
+        .is_err()
+    );
 }

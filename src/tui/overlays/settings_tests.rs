@@ -58,15 +58,29 @@ fn python_workspace_rows_offer_runtime_not_build_profile() {
     assert_eq!(state.config.language, "");
 }
 
-/// The Rust family never offers a runtime switch: no `runtime`
-/// row exists and `build_profile` stays (#956).
+/// `runtime` is the default for NEW answers in every workspace
+/// (design doc §0.6): all three runtimes cycle, the switch clears
+/// the `language` override atomically, and `build_profile` stays
+/// Rust-only.
 #[test]
-fn rust_workspace_has_no_runtime_row() {
+fn rust_workspace_runtime_row_cycles_all_families() {
     let state = fixture_state(&["a"]);
     let labels: Vec<_> = flat(&state)
         .into_iter()
         .filter(|row| row.section == 0)
         .map(|row| row.label)
         .collect();
-    assert_eq!(labels, ["language", "build_profile"]);
+    assert_eq!(labels, ["language", "runtime", "build_profile"]);
+
+    let mut state = fixture_state(&["a"]);
+    state.config.language = "rust".to_owned();
+    // rust -> python clears the override in the same applied change.
+    assert!(cycle(&mut state, 0, 1, 1));
+    assert_eq!(state.config.runtime, "python");
+    assert_eq!(state.config.language, "");
+    // python -> pypy -> rust wraps through the whole family list.
+    assert!(cycle(&mut state, 0, 1, 1));
+    assert_eq!(state.config.runtime, "pypy");
+    assert!(cycle(&mut state, 0, 1, 1));
+    assert_eq!(state.config.runtime, "rust");
 }

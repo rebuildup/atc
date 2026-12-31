@@ -1,0 +1,4 @@
+title: My Submissions - AtCoder Beginner Contest 350
+rows: 2
+
+2026-12-20 00:35:05+0900 | A - Past ABCs | rebuild | Rust (rustc 1.89.0) | 100 | 253 Byte | AC

@@ -132,7 +132,13 @@ fn enter(state: &mut AppState, section: usize, item: usize, input: &str) {
                         }
                     }
                     // Live (or ended, should it appear): join directly.
-                    _ => push(state, Job::Join { target: id }),
+                    _ => push(
+                        state,
+                        Job::Join {
+                            target: id,
+                            language: None,
+                        },
+                    ),
                 }
             }
             state.overlay = Overlay::None;
@@ -141,7 +147,13 @@ fn enter(state: &mut AppState, section: usize, item: usize, input: &str) {
             let target = input.trim().to_owned();
             state.overlay = Overlay::None;
             if !target.is_empty() {
-                push(state, Job::Join { target });
+                push(
+                    state,
+                    Job::Join {
+                        target,
+                        language: None,
+                    },
+                );
             }
         }
     }
@@ -172,5 +184,11 @@ fn join_remote(state: &mut AppState, item: usize) {
         return;
     };
     state.overlay = Overlay::None;
-    push(state, Job::Join { target });
+    push(
+        state,
+        Job::Join {
+            target,
+            language: None,
+        },
+    );
 }

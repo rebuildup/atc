@@ -15,14 +15,22 @@ use crate::tui::worker::{Job, UiMsg, forward_note, send, submit};
 fn run_test(
     scope: &crate::workspace::Scope,
     problem: Option<&str>,
+    runtime: Option<crate::workspace::runtime::Runtime>,
     tx: &Sender<UiMsg>,
 ) -> crate::error::Result<()> {
     let report = commands::test::run_tests(
         &scope.root,
         scope,
-        problem,
-        None,
-        Duration::from_secs(30),
+        &commands::test::TestRequest {
+            problem,
+            timeout: Duration::from_secs(30),
+            runtime,
+            // A job-carried runtime only comes from save-triggered
+            // auto-tests: it pins the saved source's variant without
+            // rewriting `selections.json` (design doc §0.6).
+            ephemeral_selection: runtime.is_some(),
+            ..commands::test::TestRequest::default()
+        },
         &commands::test::TestEvents {
             phase: &|_| {},
             note: &|note| forward_note(tx, note),
@@ -87,18 +95,28 @@ pub(super) fn run_job(
         kind: crate::workspace::ScopeKind::Collection,
     };
     match job {
-        Job::Test { problem } => run_test(&scope, problem.as_deref(), tx)?,
+        Job::Test { problem, runtime } => run_test(&scope, problem.as_deref(), *runtime, tx)?,
         Job::Prepare {
             problem,
             dependencies_only,
             quiet,
+            runtime,
         } => {
             let scope = if *dependencies_only && problem.is_none() {
                 crate::workspace::scope::resolve_scope(&scope.root, &scope.root.root)?
             } else {
                 scope
             };
-            let result = prepare(&scope, problem.as_deref(), *dependencies_only, |_, _| {})?;
+            let result = prepare(
+                &scope,
+                problem.as_deref(),
+                *dependencies_only,
+                *runtime,
+                // Save-triggered variant pins stay ephemeral; every
+                // other prepare persists like the CLI (design §0.6).
+                runtime.is_none(),
+                |_, _| {},
+            )?;
             if !quiet {
                 send(
                     tx,
@@ -128,8 +146,10 @@ pub(super) fn run_job(
         Job::Submit(plan) => {
             submit::run_submit(project, &scope, plan, &job.label(), tx)?;
         }
-        Job::Join { target } => {
-            commands::join::join_target(project, target, noop, &|note| forward_note(tx, note))?;
+        Job::Join { target, language } => {
+            commands::join::join_target(project, target, *language, noop, &|note| {
+                forward_note(tx, note);
+            })?;
         }
         Job::Get { problem } => {
             commands::get::refresh_targets(project, &scope, problem.as_deref(), noop)?;

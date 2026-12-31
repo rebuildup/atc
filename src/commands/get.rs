@@ -70,11 +70,15 @@ pub(crate) fn refresh_targets(
     problem: Option<&str>,
     phase: &(dyn Fn(&str) + Sync),
 ) -> Result<Vec<Refreshed>> {
-    let targets = select_problems(scope, problem)?;
+    // `atc get` refreshes cases only — variant-independent by
+    // contract (design doc §0.2) — but selection still resolves
+    // `@<runtime>` suffixes and persists explicit choices.
+    let selected = select_problems(scope, problem)?;
     // Activity key: single target only, same convention as `atc test`.
-    let problem_key = (targets.len() == 1).then(|| targets[0].key());
+    let problem_key = (selected.len() == 1).then(|| selected[0].problem.key());
     crate::bridge::ensure_state(root);
     let writer = crate::activity::ActivityWriter::begin(root, "get", problem_key.as_deref());
+    let targets: Vec<ProblemRef> = selected.into_iter().map(|item| item.problem).collect();
     let result = refresh_targets_inner(root, &targets, &|text| {
         writer.phase(text);
         phase(text);

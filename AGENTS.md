@@ -11,9 +11,10 @@ silently tolerating drift.
 
 - Design SSOT: `docs/v2-design.md` (parent Issue rebuildup/atc#590;
   synced to the shipped CLI/TUI contract by #598).
-- v3.5.0 language/runtime contract: `docs/v2-design.md` §0 (#945).
-  On `release-3-5-0`, that section governs language-independent paths;
-  Rust-specific rules below remain binding for Rust workspaces.
+- v3.6.0 language/runtime contract: `docs/v2-design.md` §0 (#965).
+  Per-problem variants `(contest, task, runtime)` govern language
+  paths; the root `runtime` is only the default for new answers.
+  Rust-specific rules below remain binding for Rust variants.
 - Requirements / milestone state: GitHub Issues (#590 parent;
   #592/#593/#594 TUI contract, #595 distribution, #596 release
   identity, #597 dogfooding fixes, #598 this sync).
@@ -42,9 +43,10 @@ silently tolerating drift.
   them (design doc §8).
 - One workspace layout: atc root holds `.atc/` runtime state plus
   `<contest>/src/<label>.<ext>` and `cases/<label>/{problem.json,sample_*}`.
-  Rust keeps its standalone Cargo package; Python/PyPy use `.py` without
-  generating Cargo files. One source family per root; the runtime selects
-  the source path and execution/submission contract (design doc §0, §5).
+  Each problem may carry Rust (`.rs` + Cargo package contract) and/or
+  Python/PyPy (`.py`, no Cargo files) variants; Rust and Python may
+  coexist within one contest (design doc §0, §5). The per-problem
+  selected variant is recorded in `.atc/selections.json` (local state).
   A contest directory may also serve as a standalone contest root. The
   replaced v2.0.0 `<label>/{main.rs,cases/,problem.json}` layout is
   detected and refused, never migrated or mixed.

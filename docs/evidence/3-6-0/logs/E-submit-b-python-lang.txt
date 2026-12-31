@@ -1,0 +1,5 @@
+submit target: abc350/abc350_b · /Users/rebui/work/atc/.tmp/verify-360/ws-mixed/abc350/src/b.py · Python (CPython 3.13.7) (ID 6082). Local interpreter parity with AtCoder is unverified · official form requires browser authentication: the browser will be prepared but nothing is sent
+handoff: waiting for the browser extension to prepare abc350/abc350_b (Python (CPython 3.13.7)); the pairing URL is a temporary loopback capability, not a credential
+error: not sent: browser handoff the official page did not match the expected target
+Open the official form for abc350/abc350_b. Complete authentication, select Python (CPython 3.13.7) (ID 6082) (browser selection unverified), then paste and verify the contents of /Users/rebui/work/atc/.tmp/verify-360/ws-mixed/abc350/src/b.py before clicking Submit yourself.
+https://atcoder.jp/contests/abc350/tasks/abc350_b

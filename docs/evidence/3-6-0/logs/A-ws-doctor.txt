@@ -1,0 +1,15 @@
+warn scope      browser extension: unverified; submission readiness: unverified
+warn binary     atc 3.6.0: /Users/rebui/work/atc/target/release/atc (not directly on PATH); mise shim in PATH (selected version unverified): /Users/rebui/.local/share/mise/shims/atc; conflicting `atc` in PATH: /Users/rebui/.local/share/mise/installs/github-rebuildup-atc/3.4.2/atc, /Users/rebui/.cargo/bin/atc
+ok   cargo      no Rust answer variant in use
+ok   rustc      no Rust answer variant in use
+ok   browser    Google Chrome
+ok   project    /Users/rebui/work/atc/.tmp/verify-350f/ws
+ok   workspace  1 contest package(s)
+ok   config     /Users/rebui/work/atc/.tmp/verify-350f/ws/.atc/config.json
+warn session    not logged in (run `atc login`)
+ok   bridge     127.0.0.1:41000 configured
+warn extension  exported version 3.5.0 differs from atc 3.6.0; run `atc extension` and reload the same browser entry
+ok   state-dir  /Users/rebui/work/atc/.tmp/verify-350f/ws/.atc writable
+warn python-runtime CPython 3.15.2 via /Users/rebui/work/atc/.tmp/verify-350f/ws/.atc/interp/python-alt2 selected by `/Users/rebui/work/atc/.tmp/verify-350f/ws/.atc/interp/python-alt2` (official reference CPython 3.13.7)
+ok   network    https://atcoder.jp
+doctor: all required checks passed

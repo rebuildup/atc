@@ -15,14 +15,15 @@ use crate::workspace::runtime::{Family, Runtime};
 /// The runtime is fixed once chosen: re-initializing with a
 /// different `--language` than the stored `runtime` is refused
 /// without touching config, sources, or templates (design doc
-/// §0.1). Existing contest packages must already match the
-/// effective runtime's source family — `atc init` never converts
-/// or mixes Rust and Python workspaces.
+/// §0.1). Since v3.6.0 the runtime is only the *default for new
+/// answers* — existing Rust and Python contest packages may
+/// coexist in one root, so `atc init` never inspects or converts
+/// them (§0.1, §0.2).
 ///
 /// # Errors
 ///
-/// Runtime/config conflicts, mixed or mismatched existing packages,
-/// existing ancestor workspaces, or I/O failures.
+/// Runtime/config conflicts, existing ancestor workspaces, or I/O
+/// failures.
 pub fn run(dir: Option<PathBuf>, language: Option<String>, json: bool) -> Result<()> {
     let target =
         dir.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
@@ -66,10 +67,9 @@ pub fn run(dir: Option<PathBuf>, language: Option<String>, json: bool) -> Result
 /// Decides the effective runtime before anything is written: an
 /// explicit `--language` wins but must not contradict the stored
 /// `runtime`; without a flag the stored runtime is kept; neither
-/// means `rust`. Existing contest packages must already belong to
-/// the effective family — a Python contest tree adopted with the
-/// Rust default (or vice versa) is refused with the matching
-/// `--language` hint.
+/// means `rust`. Existing contest packages are irrelevant here —
+/// the runtime only defaults *new* answer variants (design doc
+/// §0.1), and mixed Rust/Python roots are legal (§0.2).
 fn select_runtime(target: &std::path::Path, requested: Option<Runtime>) -> Result<Runtime> {
     let preview = WorkspaceRoot {
         root: target.to_path_buf(),
@@ -80,40 +80,16 @@ fn select_runtime(target: &std::path::Path, requested: Option<Runtime>) -> Resul
     } else {
         None
     };
-    let runtime = match (requested, stored) {
-        (Some(requested), Some(stored)) if requested != stored => {
-            return Err(AppError::usage(format!(
-                "workspace runtime is already `{}`; `atc init --language {}` would change it — atc never switches runtimes in place, use a separate collection",
-                stored.as_str(),
-                requested.as_str(),
-            )));
-        }
-        (Some(requested), _) => requested,
-        (None, Some(stored)) => stored,
-        (None, None) => Runtime::Rust,
-    };
-    let families = crate::workspace::package_families(&preview);
-    let mut distinct = families.iter().collect::<std::collections::BTreeSet<_>>();
-    if distinct.len() > 1 {
-        return Err(AppError::usage(format!(
-            "{} already contains both Rust and Python contest packages; atc keeps one source format per root — split them into separate collections",
-            target.display()
-        )));
+    match (requested, stored) {
+        (Some(requested), Some(stored)) if requested != stored => Err(AppError::usage(format!(
+            "workspace runtime is already `{}`; `atc init --language {}` would change it — atc never switches runtimes in place, use a separate collection",
+            stored.as_str(),
+            requested.as_str(),
+        ))),
+        (Some(requested), _) => Ok(requested),
+        (None, Some(stored)) => Ok(stored),
+        (None, None) => Ok(Runtime::Rust),
     }
-    if let Some(actual) = distinct.pop_first()
-        && *actual != runtime.family()
-    {
-        let hint = match actual {
-            Family::Rust => "rust",
-            Family::Python => "python",
-        };
-        return Err(AppError::usage(format!(
-            "{} contains {} contest packages but no matching runtime is selected; re-run `atc init --language {hint}` (or `pypy`) to adopt them explicitly",
-            target.display(),
-            actual.label(),
-        )));
-    }
-    Ok(runtime)
 }
 
 /// Writes `runtime` (and the derived `language` key on fresh or
@@ -257,18 +233,27 @@ mod tests {
         fs::create_dir_all(contest.join("src")).expect("src");
         fs::write(contest.join("src/a.py"), "print(1)\n").expect("src/a.py");
         write_problem(contest, "abc351", "abc351_a");
-        // Without `--language` the Rust default conflicts with the
-        // Python evidence and is refused with the matching hint.
-        let err = init(contest, None).expect_err("mismatched runtime must fail");
-        assert!(err.to_string().contains("--language python"), "{err}");
-        assert!(!contest.join(".atc").exists());
-        init(contest, Some("python")).expect("explicit python init");
-        assert!(contest.join(".atc/template.py").is_file());
-        assert_eq!(config(contest)["runtime"], "python");
+        // Since v3.6.0 the runtime only defaults *new* answers: a
+        // flagless init on a Python-only root is legal and keeps the
+        // Rust default; `--language python` records the Python
+        // default instead (design doc §0.1).
+        init(contest, None).expect("flagless init adopts the root");
+        assert_eq!(config(contest)["runtime"], "rust");
+        init(contest, Some("python")).expect_err("stored runtime is rust");
+        // A fresh root initialized explicitly as Python works too.
+        let py_dir = tempfile::tempdir().expect("tempdir");
+        let py_contest = py_dir.path();
+        fs::create_dir_all(py_contest.join("cases/a")).expect("cases");
+        fs::create_dir_all(py_contest.join("src")).expect("src");
+        fs::write(py_contest.join("src/a.py"), "print(1)\n").expect("src/a.py");
+        write_problem(py_contest, "abc351", "abc351_a");
+        init(py_contest, Some("python")).expect("explicit python init");
+        assert!(py_contest.join(".atc/template.py").is_file());
+        assert_eq!(config(py_contest)["runtime"], "python");
     }
 
     #[test]
-    fn init_refuses_a_mixed_family_root() {
+    fn init_allows_a_mixed_family_root() {
         let dir = tempfile::tempdir().expect("tempdir");
         // Rust package: manifest + problem + `.rs` source.
         let rust_pkg = dir.path().join("abc350");
@@ -283,8 +268,10 @@ mod tests {
         fs::create_dir_all(py_pkg.join("src")).expect("src");
         fs::write(py_pkg.join("src/a.py"), "print(1)\n").expect("src");
         write_problem(&py_pkg, "abc351", "abc351_a");
-        let err = init(dir.path(), None).expect_err("mixed root must fail");
-        assert!(err.to_string().contains("both Rust and Python"), "{err}");
-        assert!(!dir.path().join(".atc").exists());
+        // Mixed Rust/Python roots are legal since v3.6.0 (design doc
+        // §0.2): init only records the runtime default for new
+        // answers and never inspects existing packages.
+        init(dir.path(), None).expect("mixed root init");
+        assert_eq!(config(dir.path())["runtime"], "rust");
     }
 }

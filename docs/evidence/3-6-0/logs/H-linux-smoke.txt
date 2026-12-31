@@ -1,0 +1,34 @@
+device-hoody (Linux hoody-54lpcq x86_64, cargo/rustc 1.100.0 via rustup, Python 3.13.5, pypy なし)
+source: git archive of release-3-6-0 HEAD 7f18255 -> ~/atc-360, `cargo build --release` (1m09s, Finished release)
+binary: ~/atc-360/target/release/atc -> `atc 3.6.0`
+workspace: ~/atc-ws
+
+$ atc init            -> initialized atc workspace (runtime rust default)
+$ atc join abc350_a   -> joined abc350_a -> edit abc350/src/a.rs
+$ atc join abc350_b --language python -> joined abc350_b -> edit abc350/src/b.py
+$ atc join abc350_a --language python -> joined abc350_a -> edit abc350/src/a.py
+$ ls abc350/src       -> a.py  a.rs  b.py   (mixed coexist)
+
+$ atc test abc350/abc350_a
+error: ambiguous answer variant for `abc350/abc350_a` (Rust and Python sources both exist); select one explicitly (`abc350/abc350_arust`, `abc350/abc350_apython`, `abc350/abc350_apypy`) or record a selection
+
+$ atc test abc350/abc350_a@python
+PASS abc350/abc350_a  case 1 (sample_1.in)  25ms
+PASS abc350/abc350_a  case 2 (sample_2.in)  28ms
+PASS abc350/abc350_a  case 3 (sample_3.in)  12ms
+3 passed, 0 failed
+
+$ atc test abc350/abc350_a@rust   (rustup auto-installed 1.89.0; first build 153622 ms)
+PASS abc350/abc350_a  case 1 (sample_1.in)  2ms
+PASS abc350/abc350_a  case 2 (sample_2.in)  2ms
+PASS abc350/abc350_a  case 3 (sample_3.in)  2ms
+3 passed, 0 failed
+
+$ atc test abc350/abc350_b   (python variant)
+PASS abc350/abc350_b  case 1 (sample_1.in)  26ms
+PASS abc350/abc350_b  case 2 (sample_2.in)  31ms
+PASS abc350/abc350_b  case 3 (sample_3.in)  14ms
+3 passed, 0 failed
+
+$ cat .atc/selections.json -> { "abc350/abc350_a": "rust" }
+$ results abc350_a.json tests keys -> ['python', 'rust']  (per-variant independent)

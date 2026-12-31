@@ -9,8 +9,9 @@ use serde::Serialize;
 
 use crate::config::{cargo_profile, load_config};
 use crate::error::{AppError, Result, io};
+use crate::workspace::runtime::Family;
 use crate::workspace::scope::{require_root, scope_here, select_problem};
-use crate::workspace::{Scope, ScopeKind};
+use crate::workspace::{ProblemRef, Scope, ScopeKind};
 
 use super::build::{DependencyArtifacts, build_bin, build_problem, cargo_output};
 use super::engine::millis;
@@ -56,24 +57,36 @@ impl std::fmt::Display for Prepared {
     }
 }
 
-pub(crate) fn run(selector: Option<&str>, dependencies_only: bool, json: bool) -> Result<()> {
+pub(crate) fn run(
+    selector: Option<&str>,
+    dependencies_only: bool,
+    runtime: Option<crate::workspace::runtime::Runtime>,
+    json: bool,
+) -> Result<()> {
     let root = require_root()?;
     let scope = scope_here(&root)?;
     let ui = crate::ui::Ui::detect(json);
     let mut spinner = None;
-    let prepared = prepare(&scope, selector, dependencies_only, |phase, next| {
-        if let Some(previous) = spinner.take() {
-            crate::ui::Spinner::finish(previous);
-        }
-        let active = ui.spinner("waiting (progress unavailable)");
-        if active.active() {
-            active.println(&format!(
-                "{}; on success: {next}",
-                super::report::safe_line(phase)
-            ));
-        }
-        spinner = Some(active);
-    });
+    let prepared = prepare(
+        &scope,
+        selector,
+        dependencies_only,
+        runtime,
+        true,
+        |phase, next| {
+            if let Some(previous) = spinner.take() {
+                crate::ui::Spinner::finish(previous);
+            }
+            let active = ui.spinner("waiting (progress unavailable)");
+            if active.active() {
+                active.println(&format!(
+                    "{}; on success: {next}",
+                    super::report::safe_line(phase)
+                ));
+            }
+            spinner = Some(active);
+        },
+    );
     if let Some(active) = spinner {
         active.finish();
     }
@@ -84,37 +97,63 @@ pub(crate) fn run(selector: Option<&str>, dependencies_only: bool, json: bool) -
     Ok(())
 }
 
-/// A selected solution uses the exact same Cargo build as a test.
-/// Dependency preparation can also compile a dedicated Cargo template
-/// before any contest has been joined.
+/// A selected solution uses the exact same build path as a test —
+/// its resolved variant (design doc §0.3). Dependency preparation
+/// can also compile a dedicated Cargo template before any contest
+/// has been joined.
 pub(crate) fn prepare(
     scope: &Scope,
     selector: Option<&str>,
     dependencies_only: bool,
+    runtime_flag: Option<crate::workspace::runtime::Runtime>,
+    persist_selection: bool,
     mut announce: impl FnMut(&str, &str),
 ) -> Result<Prepared> {
     let started = Instant::now();
-    let runtime = crate::workspace::runtime::resolve(&scope.root)?;
-    if runtime.family() == crate::workspace::runtime::Family::Python {
-        return prepare_python(
-            &scope.root,
-            scope,
-            selector,
-            dependencies_only,
-            runtime,
-            started,
-            announce,
-        );
-    }
     let config = load_config(&scope.root);
     let profile = cargo_profile(&config.build_profile);
-    if !dependencies_only {
-        let problem = select_problem(scope, selector)?;
+    if !dependencies_only || selector.is_some() {
+        // A selected problem prepares exactly its resolved variant:
+        // `rust` builds through Cargo like `atc test`, a Python-family
+        // variant gets a syntax check under its own runtime, and
+        // `--dependencies-only` applies to Rust variants only.
+        let mut selected = select_problem(scope, selector)?;
+        // `--runtime` pins the variant exactly like `atc test`
+        // (design doc §0.3): a single explicitly named problem
+        // records the choice in `selections.json`.
+        if let Some(flag) = runtime_flag {
+            crate::workspace::scope::restrict_runtime(std::slice::from_mut(&mut selected), flag)?;
+        }
+        // `persist_selection` is `false` only for save-triggered TUI
+        // jobs: their variant pin targets the saved source without
+        // rewriting the recorded choice (design doc §0.6).
+        if selector.is_some() && persist_selection {
+            crate::workspace::scope::persist_selection(&scope.root, &selected)?;
+        }
+        let runtime = selected.request.resolve(&scope.root, &selected.problem)?;
+        let problem = selected.problem;
+        if dependencies_only {
+            if runtime.family() == Family::Python {
+                return Err(AppError::usage(format!(
+                    "`--dependencies-only` does not apply to the `{}` variant",
+                    runtime.as_str()
+                )));
+            }
+            let dir = problem.package.clone();
+            announce(
+                &format!("Fetch only (no build): {}", dir.display()),
+                "atc test <problem> --prepare",
+            );
+            return fetch(&dir, dir.display().to_string(), false, started, None);
+        }
+        if runtime.family() == Family::Python {
+            return prepare_python(&scope.root, &problem, runtime, started, announce);
+        }
         announce(
             &format!("Compile solution {}", problem.key()),
             "atc test <problem>",
         );
-        let built = build_problem(&scope.root, &problem, profile)?;
+        let built = build_problem(&scope.root, &problem, runtime, profile)?;
         return Ok(Prepared {
             target: problem.display(),
             profile: Some(profile.to_owned()),
@@ -125,18 +164,14 @@ pub(crate) fn prepare(
         });
     }
 
-    if selector.is_none() && matches!(scope.kind, ScopeKind::Collection) {
+    if matches!(scope.kind, ScopeKind::Collection) {
         announce("Compile collection dependencies", "atc join <contest>");
         return prepare_collection(&scope.root, profile, started, announce);
     }
 
-    let dir = if let Some(selector) = selector {
-        select_problem(scope, Some(selector))?.package
-    } else {
-        match &scope.kind {
-            ScopeKind::Collection => unreachable!("handled collection preparation"),
-            ScopeKind::Contest(contest) | ScopeKind::Problem { contest, .. } => contest.dir.clone(),
-        }
+    let dir = match &scope.kind {
+        ScopeKind::Collection => unreachable!("handled collection preparation"),
+        ScopeKind::Contest(contest) | ScopeKind::Problem { contest, .. } => contest.dir.clone(),
     };
     let manifest = dir.join("Cargo.toml");
     scope.root.check_state_path(&manifest)?;
@@ -152,26 +187,19 @@ pub(crate) fn prepare(
     fetch(&dir, dir.display().to_string(), false, started, None)
 }
 
-/// Python `--prepare`: a syntax check of the selected source only —
-/// the solution body never runs, no `__pycache__` is written, and
-/// `--dependencies-only` is explicitly out of scope (design doc §0.3).
+/// Python `--prepare`: a syntax check of the selected variant's
+/// source only — the solution body never runs, no `__pycache__` is
+/// written, and `--dependencies-only` is explicitly out of scope
+/// (design doc §0.3).
 fn prepare_python(
     root: &crate::state::WorkspaceRoot,
-    scope: &Scope,
-    selector: Option<&str>,
-    dependencies_only: bool,
+    problem: &ProblemRef,
     runtime: crate::workspace::runtime::Runtime,
     started: Instant,
     mut announce: impl FnMut(&str, &str),
 ) -> Result<Prepared> {
-    if dependencies_only {
-        return Err(AppError::usage(
-            "`--dependencies-only` does not apply to the `python` runtime",
-        ));
-    }
-    let problem = select_problem(scope, selector)?;
     problem.verify_files()?;
-    let source = problem.source_path();
+    let source = problem.source_path_for(runtime);
     if !source.is_file() {
         return Err(AppError::usage(format!(
             "no solution file {} (statement-only problem?)",
@@ -194,7 +222,7 @@ fn prepare_python(
     Ok(Prepared {
         target: problem.display(),
         profile: Some(runtime.as_str().to_owned()),
-        dependencies_only,
+        dependencies_only: false,
         elapsed_ms: millis(started.elapsed()),
         artifacts: None,
         note: Some("syntax check only; solution was not executed".to_owned()),

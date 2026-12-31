@@ -15,7 +15,7 @@ fn commit_joins(
     root: &WorkspaceRoot,
     pending: PendingJoin,
 ) -> crate::error::Result<Vec<super::JoinedProblem>> {
-    super::commit::commit_joins(root, pending, None)
+    super::commit::commit_joins(root, pending, None, None)
 }
 
 fn temp_root() -> (tempfile::TempDir, WorkspaceRoot) {
@@ -181,7 +181,7 @@ fn join_target_refuses_legacy_root_before_any_side_effect() {
     // every atcoder call — the error is the legacy refusal itself,
     // proving zero network/registration side effects on the shared
     // CLI/TUI path.
-    let err = super::join_target(&project, "abc351_a", &|_| {}, &|_| {})
+    let err = super::join_target(&project, "abc351_a", None, &|_| {}, &|_| {})
         .expect_err("legacy layout must be refused at the entry");
     assert!(err.to_string().contains("retired flat layout"), "{err}");
 
@@ -401,4 +401,5 @@ fn standalone_root_rejects_foreign_contest_join() {
 mod preflight;
 mod python;
 mod rust_env;
+mod selection;
 mod template;

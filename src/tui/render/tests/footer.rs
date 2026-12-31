@@ -49,9 +49,10 @@ fn footer_chip_rects_align_with_rendered_badges() {
     let line = text.lines().nth(footer_y).expect("footer row");
     assert!(!rects.footer_chips.is_empty(), "no footer chips recorded");
     for (rect, _) in &rects.footer_chips {
+        // Char index, not byte: the `…` truncation marker is 3 bytes.
         assert_eq!(
-            line.as_bytes().get(usize::from(rect.x)),
-            Some(&b'['),
+            line.chars().nth(usize::from(rect.x)),
+            Some('['),
             "chip rect at x={} does not start on a rendered badge",
             rect.x
         );

@@ -171,8 +171,13 @@ fn a_changed_pair_cannot_be_recorded_as_a_full_pass() {
     let a = test_inputs(&project, "abc351", "abc351_a", 1);
     let old = a.cases_dir().join("old.out");
     fs::write(&old, "old").unwrap();
-    let attempt =
-        TestAttempt::begin_cases(&a, None, &[(a.cases_dir().join("sample_1.in"), old)], None);
+    let attempt = TestAttempt::begin_cases(
+        &a,
+        crate::workspace::runtime::Runtime::Rust,
+        None,
+        &[(a.cases_dir().join("sample_1.in"), old)],
+        None,
+    );
     record_test(&project, &[case(&a, Verdict::Pass, true)], &[attempt]).unwrap();
     assert_eq!(
         submission_test_status(&project, &a, "fn main() {}"),
@@ -207,8 +212,9 @@ fn provenance_distinguishes_failures_partial_checks_fresh_passes_and_edits() {
     assert_eq!(status(), TestStatus::Full);
     let saved_full = read_results(&project, a.contest(), a.task())
         .unwrap()
-        .test
-        .unwrap();
+        .tests
+        .remove("rust")
+        .expect("rust test entry");
     assert_eq!(saved_full.status(&project, &a, None), TestStatus::Full);
     fs::write(a.source_path(), "fn main() { panic!() }").unwrap();
     assert_eq!(saved_full.status(&project, &a, None), TestStatus::Stale);
@@ -221,8 +227,9 @@ fn provenance_distinguishes_failures_partial_checks_fresh_passes_and_edits() {
     assert_eq!(status(), TestStatus::FullWithPartialRerun);
     let saved = read_results(&project, a.contest(), a.task())
         .unwrap()
-        .test
-        .unwrap();
+        .tests
+        .remove("rust")
+        .expect("rust test entry");
     assert_eq!(saved.cases.len(), 1, "latest partial rows remain available");
     assert!(!saved.all_pass, "the latest run did not cover all cases");
 
@@ -251,6 +258,7 @@ fn legacy_all_pass_is_unverified_for_submit() {
         test: Some(TestResultFile {
             all_pass: true,
             cases: Vec::new(),
+            runtime: String::new(),
             updated_at_ms: now_ms(),
             provenance: None,
         }),
@@ -276,10 +284,10 @@ fn test_and_submit_results_persist_per_contest_task() {
     )
     .expect("record test");
     let ra = read_results(&project, "abc350", "abc350_a").expect("a results");
-    assert!(ra.test.as_ref().expect("test").all_pass);
+    assert!(ra.tests.get("rust").expect("rust test entry").all_pass);
     assert_eq!(ra.problem, "abc350/abc350_a");
     let rb = read_results(&project, "abc351", "abc351_a").expect("b results");
-    assert!(!rb.test.as_ref().expect("test").all_pass);
+    assert!(!rb.tests.get("rust").expect("rust test entry").all_pass);
     // No cross-contest collision: `a`'s results are untouched.
     assert!(read_results(&project, "abc351", "abc351_a").is_some());
     assert!(read_results(&project, "abc350", "abc351_a").is_none());
@@ -290,6 +298,7 @@ fn test_and_submit_results_persist_per_contest_task() {
         language: "rust".to_owned(),
         route: "atc CLI direct POST".to_owned(),
         verdict: "AC".to_owned(),
+        runtime: crate::workspace::runtime::Runtime::Rust,
         exec_ms: Some(15),
         url: "https://atcoder.jp/contests/abc350/submissions/42".to_owned(),
         elapsed: Duration::from_secs(3),
@@ -297,7 +306,8 @@ fn test_and_submit_results_persist_per_contest_task() {
     record_submit(&project, &a, &report).expect("record submit");
     let ra = read_results(&project, "abc350", "abc350_a").expect("a results");
     // Submit append preserved the earlier test record.
-    assert!(ra.test.is_some());
+    assert!(ra.tests.contains_key("rust"));
+    assert_eq!(ra.submits[0].runtime, "rust");
     assert_eq!(ra.submits.len(), 1);
     assert_eq!(ra.submits[0].verdict, "AC");
     assert_eq!(ra.submits[0].exec_ms, Some(15));
@@ -381,116 +391,44 @@ fn sweep_removes_stale_tmp_orphans_recursively() {
     assert!(orphan_a.exists());
 }
 
-#[cfg(unix)]
 #[test]
-fn record_test_refuses_linked_results_dir() {
-    let (dir, project) = temp_project();
-    let outside = dir.path().join("outside-results");
-    fs::create_dir_all(&outside).expect("mkdir outside");
-    std::os::unix::fs::symlink(&outside, project.results_dir()).expect("symlink results");
-    let a = problem("abc350", "abc350_a", "a");
-
-    let err = record_test(
-        &project,
-        &[case(&a, Verdict::Pass, true)],
-        &[TestAttempt::begin(&a, None)],
-    )
-    .expect_err("linked results dir must be refused");
-    assert!(err.to_string().contains("symlink"), "{err}");
-    // Nothing was written through the link.
-    assert!(fs::read_dir(&outside).expect("outside").next().is_none());
-}
-
-#[cfg(windows)]
-#[test]
-fn record_test_refuses_junctioned_results_dir() {
-    let (dir, project) = temp_project();
-    let outside = dir.path().join("outside-results");
-    fs::create_dir_all(&outside).expect("mkdir outside");
-    crate::workspace::boundary::junction_for_test(&project.results_dir(), &outside);
-    let a = problem("abc350", "abc350_a", "a");
-
-    let err = record_test(
-        &project,
-        &[case(&a, Verdict::Pass, true)],
-        &[TestAttempt::begin(&a, None)],
-    )
-    .expect_err("junctioned results dir must be refused");
-    assert!(err.to_string().contains("symlink/junction"), "{err}");
-    assert!(fs::read_dir(&outside).expect("outside").next().is_none());
-}
-
-/// Design doc §0.4: a Python result's fingerprint binds the resolved
-/// interpreter identity, so switching interpreters (or losing the
-/// interpreter) turns a recorded full pass stale instead of silently
-/// presenting it as current. Uses a fake `python` so the probe is
-/// deterministic; unix-only for the shebang/exec bit.
-#[cfg(unix)]
-#[test]
-fn python_interpreter_change_invalidates_full_pass() {
-    use std::os::unix::fs::PermissionsExt;
-
+fn status_with_runtime_never_borrows_another_variants_pass() {
     let (_dir, project) = temp_project();
-    fs::write(
-        project.atc_dir.join("config.json"),
-        r#"{"runtime":"python"}"#,
+    let a = test_inputs(&project, "abc351", "abc351_a", 1);
+    let source = "fn main() {}";
+    record_test(
+        &project,
+        &[case(&a, Verdict::Pass, true)],
+        &[TestAttempt::begin(&a, None)],
     )
     .unwrap();
-    let fake_a = project.root.join("fake-python-a.sh");
-    let fake_b = project.root.join("fake-python-b.sh");
-    for (path, version) in [(&fake_a, "3.13.7"), (&fake_b, "3.13.8")] {
-        fs::write(
-            path,
-            format!("#!/bin/sh\nif [ \"$1\" = \"-c\" ]; then printf 'cpython\\n{version}\\n'; else cat; fi\n"),
-        )
-        .unwrap();
-        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    let saved = read_results(&project, a.contest(), a.task())
+        .unwrap()
+        .tests
+        .remove("rust")
+        .expect("rust test entry");
+    assert_eq!(saved.status(&project, &a, Some(source)), TestStatus::Full);
+    // A pinned different variant fails closed — a Rust PASS is
+    // never evidence for the Python/PyPy variant (§0.4, §0.5). The
+    // stored Rust entry itself reports `Stale` under a foreign
+    // runtime's fingerprint, while the per-runtime `tests` map has
+    // no Python/PyPy entry at all, so the submit path reports
+    // `Unverified` rather than borrowing the Rust record.
+    for runtime in [
+        crate::workspace::runtime::Runtime::Python,
+        crate::workspace::runtime::Runtime::Pypy,
+    ] {
+        assert_eq!(
+            saved.status_with_runtime(&project, &a, Some(source), runtime),
+            TestStatus::Stale
+        );
+        assert_eq!(
+            submission_test_status_for(&project, &a, source, runtime),
+            TestStatus::Unverified
+        );
     }
-    fs::write(
-        project.atc_dir.join("python.toml"),
-        format!("interpreter = \"{}\"\n", fake_a.display()),
-    )
-    .unwrap();
-
-    // Cargo-free package with Python evidence: `src/a.py` + cases.
-    let mut p = problem("abc351", "abc351_a", "a");
-    p.package = project.root.join("abc351");
-    let src = p.package.join("src");
-    fs::create_dir_all(&src).unwrap();
-    fs::write(src.join("a.py"), "print(1)\n").unwrap();
-    let cases = p.cases_dir();
-    fs::create_dir_all(&cases).unwrap();
-    fs::write(cases.join("sample_1.in"), b"1\n").unwrap();
-    fs::write(cases.join("sample_1.out"), b"1\n").unwrap();
-    fs::write(
-        cases.join("problem.json"),
-        r#"{"contest":"abc351","task":"abc351_a","url":"https://atcoder.jp/contests/abc351/tasks/abc351_a","samples":1}"#,
-    )
-    .unwrap();
-    assert_eq!(
-        crate::workspace::package_family(&p.package),
-        Some(crate::workspace::runtime::Family::Python)
-    );
-
-    let pairs = crate::commands::test::cases::collect_cases(&p, None).unwrap();
-    let attempt = TestAttempt::begin_cases(&p, None, &pairs, env_identity(&project, &p));
-    assert!(attempt.env.is_some(), "python env identity");
-    record_test(&project, &[case(&p, Verdict::Pass, true)], &[attempt]).unwrap();
-    let source = "print(1)\n";
-    assert_eq!(
-        submission_test_status(&project, &p, source),
-        TestStatus::Full
-    );
-
-    // A different interpreter spec resolves a different identity →
-    // the stored fingerprint no longer matches.
-    fs::write(
-        project.atc_dir.join("python.toml"),
-        format!("interpreter = \"{}\"\n", fake_b.display()),
-    )
-    .unwrap();
-    assert_eq!(
-        submission_test_status(&project, &p, source),
-        TestStatus::Stale
-    );
 }
+
+mod variants;
+
+mod extra;

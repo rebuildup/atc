@@ -1,0 +1,40 @@
+ atc  ws-join  2 [all ▾]                                                                            PIN  ● rebuild 1046
+╭─────────────────────────────────────────╮╭───────────────────────────────────────────────────────────────────────────╮
+│ label  test     submit   src   live     ││ abc350_b (abc350/b) abc350/src/b.py  TL 2 sec  ML 1024 MiB  3 cases  -476 │
+│  a      python  PASS  ███ 3/3   --      ││                                                                           │
+│▎ b      pypy  --        --         now  ││── sample cases ──                                                         │
+│                                         ││  case 1 (sample_1.in)  unrun                                              │
+│                                         ││    input: 30 6                                                            │
+│                                         ││        2 9 18 27 18 9                                                     │
+│                                         ││    expected: 28                                                           │
+│                                         ││  case 2 (sample_2.in)  unrun                                              │
+│                                         ││    input: 1 7                                                             │
+│                                         ││        1 1 1 1 1 1 1                                                      │
+│                                         ││    expected: 0                                                            │
+│                                         ││  case 3 (sample_3.in)  unrun                                              │
+│                                         ││    input: 9 20                                                            │
+│                                         ││        9 5 1 2 2 2 8 9 2 1 6 2 6 5 8 7 8 5 9 8                            │
+│                                         ││    expected: 5                                                            │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+╰─────────────────────────────────────────╯╰───────────────────────────────────────────────────────────────────────────╯
+[^P] palette  [t] test  [s] submit  [r] get  [o] open  [v] variant  [e] edit  [J] join  [c] contests  …  [q] quit

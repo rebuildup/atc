@@ -1,0 +1,12 @@
+# edited in nvim on Windows
+import sys
+
+
+def main() -> None:
+    s = sys.stdin.readline().strip()
+    n = int(s[3:])
+    print("Yes" if 1 <= n <= 349 and n != 316 else "No")
+
+
+if __name__ == "__main__":
+    main()

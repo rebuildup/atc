@@ -8,10 +8,12 @@
 //! quit only from the dashboard.
 
 mod contests;
+mod join;
 mod mouse;
 mod profile;
 mod rust_update;
 mod submit;
+mod variant;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -47,7 +49,7 @@ pub(crate) fn handle_key(
 /// Dashboard bindings (no overlay open).
 fn handle_dashboard_key(
     state: &mut AppState,
-    _project: &WorkspaceRoot,
+    project: &WorkspaceRoot,
     key: KeyEvent,
     rects: &Rects,
 ) {
@@ -83,14 +85,17 @@ fn handle_dashboard_key(
         (KeyCode::Char('a'), _) => state.toggle_follow(),
         (KeyCode::Enter | KeyCode::Char(' '), _) => state.toggle_all_cases(),
         (KeyCode::Char('t'), _) => spawn_selected(state, JobKind::Test),
-        (KeyCode::Char('s'), _) => open_submit(state),
+        (KeyCode::Char('s'), _) => open_submit(state, project),
         (KeyCode::Char('r'), _) => spawn_selected(state, JobKind::Get),
         (KeyCode::Char('o'), _) => open_selected(state),
+        (KeyCode::Char('v'), _) => variant::open_picker(state, project),
+        (KeyCode::Char('e'), _) => variant::open_editor(state, project),
         (KeyCode::Char('O'), _) => open_standings(state),
         (KeyCode::Char('u'), _) => open_profile(state),
         (KeyCode::Char('J'), _) => {
             state.overlay = Overlay::Join {
                 input: String::new(),
+                language: None,
             }
         }
         (KeyCode::Char('c'), _) => open_contests(state),
@@ -131,11 +136,13 @@ fn spawn_selected(state: &mut AppState, kind: JobKind) {
     let job = match kind {
         JobKind::Test => Job::Test {
             problem: Some(selector),
+            runtime: None,
         },
         JobKind::Prepare => Job::Prepare {
             problem: Some(selector),
             dependencies_only: false,
             quiet: false,
+            runtime: None,
         },
         JobKind::Get => Job::Get {
             problem: Some(selector),
@@ -240,9 +247,9 @@ fn push(state: &mut AppState, job: Job) {
 /// field mutations never conflict with `state` borrows.
 fn handle_overlay_key(state: &mut AppState, project: &WorkspaceRoot, key: KeyEvent) {
     match state.overlay.clone() {
-        Overlay::Palette { query, index } => palette_key(state, key, query, index),
+        Overlay::Palette { query, index } => palette_key(state, project, key, query, index),
         Overlay::Settings { section, item } => settings_key(state, project, key, section, item),
-        Overlay::Join { input } => join_key(state, key, input),
+        Overlay::Join { input, language } => join::join_key(state, key, input, language),
         Overlay::Contests {
             section,
             item,
@@ -258,12 +265,19 @@ fn handle_overlay_key(state: &mut AppState, project: &WorkspaceRoot, key: KeyEve
             }
         }
         Overlay::RustUpdate { .. } => rust_update::handle(state, key),
+        Overlay::VariantPicker { .. } => variant::handle(state, project, key),
         Overlay::None => {}
     }
 }
 
 /// Palette: type to filter, ↑↓ move, Enter run, Esc close.
-fn palette_key(state: &mut AppState, key: KeyEvent, mut query: String, mut index: usize) {
+fn palette_key(
+    state: &mut AppState,
+    project: &WorkspaceRoot,
+    key: KeyEvent,
+    mut query: String,
+    mut index: usize,
+) {
     match key.code {
         KeyCode::Esc => state.overlay = Overlay::None,
         KeyCode::Enter => {
@@ -277,7 +291,7 @@ fn palette_key(state: &mut AppState, key: KeyEvent, mut query: String, mut index
                 .map(|item| item.action.clone());
             state.overlay = Overlay::None;
             if let Some(action) = action {
-                run_palette_action(state, action);
+                run_palette_action(state, project, action);
             }
         }
         KeyCode::Up => {
@@ -306,7 +320,7 @@ fn palette_key(state: &mut AppState, key: KeyEvent, mut query: String, mut index
 }
 
 /// Executes a palette action after the overlay closed.
-fn run_palette_action(state: &mut AppState, action: palette::Action) {
+fn run_palette_action(state: &mut AppState, project: &WorkspaceRoot, action: palette::Action) {
     match action {
         palette::Action::Goto(i) => state.select(i),
         palette::Action::Test => spawn_selected(state, JobKind::Test),
@@ -317,6 +331,7 @@ fn run_palette_action(state: &mut AppState, action: palette::Action) {
                 problem: None,
                 dependencies_only: true,
                 quiet: false,
+                runtime: None,
             },
         ),
         palette::Action::ToggleSaveBuilds => {
@@ -328,12 +343,15 @@ fn run_palette_action(state: &mut AppState, action: palette::Action) {
             };
             state.push_toast(ToastKind::Info, message.to_owned());
         }
-        palette::Action::Submit => open_submit(state),
+        palette::Action::Submit => open_submit(state, project),
         palette::Action::Get => spawn_selected(state, JobKind::Get),
         palette::Action::Open => open_selected(state),
+        palette::Action::Variants => variant::open_picker(state, project),
+        palette::Action::Edit => variant::open_editor(state, project),
         palette::Action::Join => {
             state.overlay = Overlay::Join {
                 input: String::new(),
+                language: None,
             }
         }
         palette::Action::Contests => open_contests(state),
@@ -419,31 +437,8 @@ fn persist_config(state: &mut AppState, project: &WorkspaceRoot) {
     }
 }
 
-/// Join modal: free-text contest/problem id.
-fn join_key(state: &mut AppState, key: KeyEvent, mut input: String) {
-    match key.code {
-        KeyCode::Esc => state.overlay = Overlay::None,
-        KeyCode::Enter => {
-            let target = input.trim().to_owned();
-            state.overlay = Overlay::None;
-            if !target.is_empty() {
-                push(state, Job::Join { target });
-            }
-        }
-        KeyCode::Backspace => {
-            input.pop();
-            state.overlay = Overlay::Join { input };
-        }
-        KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
-            input.push(c);
-            state.overlay = Overlay::Join { input };
-        }
-        _ => state.overlay = Overlay::Join { input },
-    }
-}
-
 /// Pin the selection before asking the worker to fetch the official form.
-fn open_submit(state: &mut AppState) {
+fn open_submit(state: &mut AppState, project: &WorkspaceRoot) {
     static NEXT_REQUEST: AtomicU64 = AtomicU64::new(0);
     let Some(problem) = state.selected_entry().cloned() else {
         return;
@@ -453,13 +448,19 @@ fn open_submit(state: &mut AppState) {
         request,
         target: problem.key(),
     };
-    // Resolve the same request the CLI computes: explicit config
-    // override wins, an unset `language` defers to the runtime
-    // (#956). An unparsable `runtime` falls back to Rust for display
-    // only — `prepare_confirmation` re-resolves strictly and reports
-    // the real error.
-    let runtime = crate::workspace::runtime::Runtime::parse(&state.config.runtime)
-        .unwrap_or(crate::workspace::runtime::Runtime::Rust);
+    // The language request belongs to the problem's *resolved
+    // variant* (design doc §0.1/§0.4), not the workspace default:
+    // `config.runtime` only seeds new answers. An unresolvable
+    // variant (ambiguous sources) falls back to the config runtime
+    // for display — `prepare_confirmation` re-resolves strictly
+    // and reports the real error.
+    let runtime = crate::workspace::variant::resolve(
+        project,
+        &problem,
+        crate::workspace::variant::VariantRequest::default(),
+    )
+    .or_else(|_| crate::workspace::runtime::Runtime::parse(&state.config.runtime))
+    .unwrap_or(crate::workspace::runtime::Runtime::Rust);
     let language = state.config.submit_language(None, runtime).to_owned();
     state.pending_jobs.push(Job::PrepareSubmit {
         problem: Box::new(problem),

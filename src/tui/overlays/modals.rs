@@ -36,20 +36,25 @@ fn panel(
     inner
 }
 
-/// Join modal (`J`): contest/problem id text input.
+/// Join modal (`J`): contest/problem id text input plus a fetch
+/// language (`Tab` cycles; `None` = the workspace default runtime).
 pub(crate) fn render_join(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
-    let crate::tui::state::Overlay::Join { input } = &state.overlay else {
+    let crate::tui::state::Overlay::Join { input, language } = &state.overlay else {
         return;
     };
-    let inner = panel(frame, area, state, theme, "join", 64, 9);
+    let inner = panel(frame, area, state, theme, "join", 64, 10);
     let rows = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(3),
+            Constraint::Length(4),
             Constraint::Min(1),
             Constraint::Length(1),
         ])
         .split(inner);
+    let language_text = language.map_or_else(
+        || "default (workspace runtime)".to_owned(),
+        |runtime| format!("{} ({})", runtime.as_str(), runtime.label()),
+    );
     frame.render_widget(
         Paragraph::new(vec![
             Line::from(""),
@@ -59,6 +64,11 @@ pub(crate) fn render_join(frame: &mut Frame, area: Rect, state: &AppState, theme
                 Span::styled("▌", theme.accent()),
             ]),
             Line::from(""),
+            Line::from(vec![
+                Span::styled(" language: ", theme.secondary()),
+                Span::styled(language_text, theme.primary()),
+                Span::styled("  (tab to cycle)", theme.muted()),
+            ]),
             Line::styled(
                 " e.g. abc351 (contest) or abc351_a (task)".to_owned(),
                 theme.muted(),
@@ -92,7 +102,11 @@ pub(crate) fn render_submit(
             theme.primary().add_modifier(Modifier::BOLD),
         ),
         Line::styled(
-            plan.problem.source_path().display().to_string(),
+            format!(
+                "{} · {}",
+                plan.runtime.as_str(),
+                plan.problem.source_path_for(plan.runtime).display()
+            ),
             theme.secondary(),
         ),
         Line::styled(
@@ -125,7 +139,7 @@ pub(crate) fn render_submit(
     if let Some(test) = state
         .results
         .get(&plan.problem.key())
-        .and_then(|r| r.test.as_ref())
+        .and_then(|r| r.selected_test(&plan.problem))
     {
         let passed = test.cases.iter().filter(|c| c.pass).count();
         lines.push(Line::styled(
@@ -172,6 +186,88 @@ pub(crate) fn render_submit_feedback(
     frame.render_widget(
         Paragraph::new(actions).alignment(Alignment::Center),
         rows[1],
+    );
+}
+
+/// Variant picker (`v` / rail badge): one row per available runtime
+/// with its last local-test verdict; Enter persists the choice.
+pub(crate) fn render_variant_picker(
+    frame: &mut Frame,
+    area: Rect,
+    state: &AppState,
+    theme: &Theme,
+) {
+    let crate::tui::state::Overlay::VariantPicker {
+        problem,
+        index,
+        rows,
+        current,
+    } = &state.overlay
+    else {
+        return;
+    };
+    let inner = panel(frame, area, state, theme, "variant", 64, 12);
+    let rows_layout = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).split(inner);
+    let mut lines = vec![Line::styled(problem.clone(), theme.primary())];
+    if rows.is_empty() {
+        lines.push(Line::styled(
+            " no answer variants available".to_owned(),
+            theme.muted(),
+        ));
+    }
+    for (i, row) in rows.iter().enumerate() {
+        let selected = i == *index;
+        let is_current = current.is_some_and(|rt| rt == row.runtime);
+        let marker = if selected { "▎" } else { " " };
+        let source = state
+            .problems
+            .iter()
+            .find(|p| p.key() == *problem)
+            .map(|p| {
+                p.source_path_for(row.runtime)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            })
+            .unwrap_or_default();
+        let badge_style = match row.badge.as_str() {
+            "PASS" | "PASS*" => theme.primary(),
+            "—" => theme.muted(),
+            _ => ratatui::style::Style::default().fg(ratatui::style::Color::Yellow),
+        };
+        let state_marker = if !row.created {
+            "  (new — enter fetches)"
+        } else if is_current {
+            "  (current)"
+        } else {
+            ""
+        };
+        lines.push(Line::from(vec![
+            Span::styled(format!("{marker} "), theme.accent()),
+            Span::styled(
+                format!(" {:<7} {:<9}", row.runtime.as_str(), row.runtime.label()),
+                if selected {
+                    theme.selected()
+                } else {
+                    theme.primary()
+                },
+            ),
+            Span::styled(format!("{source:<10}"), theme.muted()),
+            Span::styled(format!(" {}", row.badge), badge_style),
+            Span::styled(state_marker.to_owned(), theme.muted()),
+        ]));
+    }
+    frame.render_widget(
+        Paragraph::new(lines).wrap(Wrap { trim: false }),
+        rows_layout[0],
+    );
+    frame.render_widget(
+        Paragraph::new(Line::from(Span::styled(
+            " ↑↓ move · enter select/fetch · esc close ".to_owned(),
+            theme.muted(),
+        )))
+        .alignment(Alignment::Center),
+        rows_layout[1],
     );
 }
 
@@ -257,6 +353,8 @@ pub(crate) fn render_help(frame: &mut Frame, area: Rect, state: &AppState, theme
         ("s", "submit selected problem (confirm)"),
         ("r", "refresh cases (get)"),
         ("o", "open problem page in browser"),
+        ("v", "pick answer variant (badge click too)"),
+        ("e", "open answer source in editor"),
         ("J", "join contest/problem"),
         ("l / L", "login / logout"),
         ("d", "doctor diagnostics"),

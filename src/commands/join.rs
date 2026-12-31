@@ -37,25 +37,42 @@ pub(crate) struct JoinedProblem {
     pub scaffold: bool,
 }
 
-/// Runs `atc join <target>`.
+/// Runs `atc join <target> [--language rust|python|pypy]`.
 ///
 /// # Errors
 ///
-/// Bad target, network/parse failures, workspace errors.
-pub fn run(target: &str, json: bool) -> Result<()> {
+/// Bad target, language, network/parse failures, workspace errors.
+pub fn run(target: &str, language: Option<&str>, json: bool) -> Result<()> {
     let ui = Ui::detect(json);
     let root = crate::workspace::require_root()?;
+    let variant = language
+        .map(|value| {
+            crate::workspace::runtime::Runtime::parse(value).map_err(|_| {
+                crate::error::AppError::usage(format!(
+                    "unknown runtime `{value}`; use `rust`, `python`, or `pypy`"
+                ))
+            })
+        })
+        .transpose()?;
     let spinner = ui.spinner(&format!("joining {target}"));
-    let joined = join_target(&root, target, &|phase| spinner.set_phase(phase), &|note| {
-        if note.starts_with("warning:") {
-            eprintln!("{note}");
-        } else if !json {
-            spinner.println(&ui.ok(note));
-        }
-    })?;
+    let joined = join_target(
+        &root,
+        target,
+        variant,
+        &|phase| spinner.set_phase(phase),
+        &|note| {
+            if note.starts_with("warning:") {
+                eprintln!("{note}");
+            } else if !json {
+                spinner.println(&ui.ok(note));
+            }
+        },
+    )?;
     spinner.finish();
 
-    let runtime = crate::workspace::runtime::resolve(&root)?;
+    // Display the same variant the join materialized: the `--language`
+    // override when given, else the workspace default.
+    let runtime = variant.map_or_else(|| crate::workspace::runtime::resolve(&root), Ok)?;
     let ext = runtime.family().extension();
     let results: Vec<Value> = joined
         .iter()
@@ -119,6 +136,7 @@ pub fn run(target: &str, json: bool) -> Result<()> {
 pub(crate) fn join_target(
     root: &WorkspaceRoot,
     target: &str,
+    variant: Option<crate::workspace::runtime::Runtime>,
     phase: &(dyn Fn(&str) + Sync),
     note: &(dyn Fn(&str) + Sync),
 ) -> Result<Vec<JoinedProblem>> {
@@ -139,6 +157,7 @@ pub(crate) fn join_target(
     let result = join_target_inner(
         root,
         target,
+        variant,
         &|text| {
             writer.phase(text);
             phase(text);
@@ -159,6 +178,7 @@ pub(crate) fn join_target(
 fn join_target_inner(
     root: &WorkspaceRoot,
     target: &str,
+    variant: Option<crate::workspace::runtime::Runtime>,
     phase: &(dyn Fn(&str) + Sync),
     note: &(dyn Fn(&str) + Sync),
 ) -> Result<Vec<JoinedProblem>> {
@@ -167,7 +187,9 @@ fn join_target_inner(
     if !root.config_file().exists() {
         let _ = crate::config::save_config(root, &crate::config::Config::default());
     }
-    let runtime = crate::workspace::runtime::resolve(root)?;
+    // `--language` picks the variant for the new answers; without it
+    // the workspace `runtime` is only the default (design doc §0.1).
+    let runtime = variant.map_or_else(|| crate::workspace::runtime::resolve(root), Ok)?;
     // Fail fast on a mixed or foreign source family before any
     // network fetch: `list_all_problems` enforces the one-family
     // rule and validates every existing problem identity (design
@@ -237,16 +259,25 @@ fn join_target_inner(
             }
         };
     // Only the Rust backend needs the verified official toolchain;
-    // Python/PyPy packages are Cargo-free (design doc §0.2).
-    let contest_env = if pending.needs_new_package(root)
-        && runtime.family() == crate::workspace::runtime::Family::Rust
+    // Python/PyPy packages are Cargo-free (design doc §0.2). The env
+    // is required whenever the contest package has no `Cargo.toml`
+    // yet — a fresh package *or* a Python-family package gaining its
+    // first Rust variant (design doc §5.2).
+    let contest_env = if runtime.family() == crate::workspace::runtime::Family::Rust
+        && !commit::contest_dir_for(root, pending.contest())
+            .join("Cargo.toml")
+            .is_file()
     {
         phase("checking official Rust environment");
         Some(crate::rust_env::for_join(root, pending.contest(), note)?)
     } else {
         None
     };
-    commit_joins(root, pending, contest_env.as_ref())
+    // `variant` stays `Option`: `None` means the join carried no
+    // explicit `--language`, so the commit resolves the workspace
+    // default for materialization *without* recording a selection
+    // (design doc §0.1/§0.2).
+    commit_joins(root, pending, contest_env.as_ref(), variant)
 }
 
 /// Shared legacy-layout refusal for [`join_target`] and

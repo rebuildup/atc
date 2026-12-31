@@ -1,0 +1,6 @@
+submit target: abc350/abc350_b · /Users/rebui/work/atc/.tmp/verify-360/ws-mixed/abc350/src/b.py · Python (CPython 3.13.7) (ID 6082). Local interpreter parity with AtCoder is unverified · official form requires browser authentication: the browser will be prepared but nothing is sent
+handoff: waiting for the browser extension to prepare abc350/abc350_b (Python (CPython 3.13.7)); the pairing URL is a temporary loopback capability, not a credential
+handoff abc350/b as Python (CPython 3.13.7) — prepared in the browser, NOT sent 1.0s
+the official form was filled and verified; complete the browser authentication, verify the selection and source, then click Submit yourself
+https://atcoder.jp/contests/abc350/tasks/abc350_b
+pairing URL (temporary loopback capability, expires in ~10 min): https://atcoder.jp/contests/abc350/submit#atc-handoff=41000.0e3def094ba92f79ca2b103a31e945a2d5e5a31adea8601f.1798714060707&atc-handoff-trial=8e2478bd4c293cc91211dc26bcb078530a64bf835bbc4367

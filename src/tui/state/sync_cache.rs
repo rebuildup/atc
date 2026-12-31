@@ -139,6 +139,7 @@ impl AppState {
         self.active_contest = Some(contest.clone());
         self.pending_jobs.push(Job::Join {
             target: contest.clone(),
+            language: None,
         });
         self.push_toast(
             ToastKind::Success,

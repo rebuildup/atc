@@ -13,161 +13,187 @@ Windows 対応)、#596(配布版識別)、#945(Rust・CPython・PyPy の
 差分は具体的 finding として Issue に起票する。黙ってコード差を
 追認しない。
 
-## 0. 解答言語と実行環境(v3.5.0)
+## 0. 解答言語と実行環境(v3.6.0)
 
-#945 の契約（2026-12-31 確定、#951 で現行仕様へ統合）。Rust・
-CPython・PyPy を同一の CLI/TUI/提出コアで扱う。本節は v3.5.0 の
-言語/runtime 契約の正本であり、§4・§5・§8 の Rust/Cargo 固有
-記述は Rust backend の契約として維持する。言語共通の経路では
-本節と各 backend の記述が一致することを前提とし、矛盾があれば
-後の日付の決定記録が優先する。公開済み v3.4.3 が既に Python
-対応しているという記述ではない。
+#965 の契約。v3.5.0(#945)の「一つの atc root に一つの実行環境」
+契約を、問題単位の runtime 選択へ拡張する。Rust・CPython・PyPy を
+同一の collection/contest・認証・ケース・公式問題 identity のまま
+問題ごとに使い分ける。本節は v3.6.0 の言語/runtime 契約の正本で
+あり、§4・§5・§8 の言語共通経路は本節と一致することを前提とする。
+v3.5.0 までの root 単位で解答形式を一意に固定する契約は本節で
+置き換える。公開済み v3.5.0 が既に本契約を実装しているという
+記述ではない。
 
-### 0.1 利用契約と実行環境の選択
+### 0.1 variant identity と選択の保存
 
-配布版 atc と選択した Python 実行環境だけで、例えば次の操作が成立する。
+解答 variant は `(contest, task, runtime)` の複合 identity であり、
+runtime は `rust` / `python` / `pypy` の3値。ソース対応は固定:
+`rust` → `<contest>/src/<label>.rs`、`python`/`pypy` →
+`<contest>/src/<label>.py`。CPython と PyPy は同一 .py ソースを
+共有するが、実行環境・判定根拠・提出言語が異なるため別 variant
+として扱う。
 
-~~~sh
-atc init --language python
-atc doctor
-atc join abc081_b
-nvim abc081/src/b.py
-atc test abc081/abc081_b
-atc submit abc081/abc081_b
-~~~
+問題が利用可能な variant は、対応ソースが実在する runtime の
+集合とする。`src/` の拡張子から runtime を暗黙推測せず、
+variant の存在はソース実在で決まる。マニフェスト解決や
+interpreter 起動といった実行可能性の検証は解決時ではなく
+各コマンドの実行時に行い、失敗は untestable/plan エラーとして
+fail-closed で報告する(全問題走査を軽く保つため)。
 
-実行環境は atc root の `.atc/config.json` の `runtime` で一意に決まる。
-選択肢は `rust`、`python`（CPython）、`pypy`（PyPy）の3つ。
-`atc init [dir] --language <rust|python|pypy>` は初期化時にこれを保存する。
-省略時および旧 config に runtime がない場合は Rust とする。既存作業場で
-省略して init し直しても選択済み runtime を変更しない。明示した runtime
-が既存選択と異なる再初期化は拒否し、config・ソース・雛形を上書きしない。
-壊れた config や未知の runtime は Rust への暗黙フォールバックでなく
-具体的な修正案内を伴って拒否する。
+各問題の選択 variant は atc root の `.atc/selections.json` に
+`"contest/task"` → runtime 文字列の map として保存する。
+`config.json` はチーム共有対象であるため選択を置かず、
+`selections.json` は results/activities と同じローカル状態とする。
+解釈できない値・存在しない問題キーは未設定として扱い、選択は
+安全性の根拠ではない(実際の plan 検証が submit を守る)。
+書き込みは workspace lock 配下の read-modify-write とし、並行する
+CLI/TUI の別問題への明示選択が互いの記録を失わないようにする。
 
-一つの atc root では解答形式を一つにする。Rust と Python の同居・自動変換・
-拡張子からの暗黙の選択は行わない。両言語を使う利用者はそれぞれの
-collection を使える。Python root の CPython↔PyPy は同じ .py 解答を
-使う明示設定変更として許容する。config を手編集する場合は既存の
-language 指定を省略するか新 runtime と整合させ、TUI では runtime と
-language override の解除を一度に保存する。異なる runtime で得た過去の
-テスト根拠を現行の全件 PASS とみなさない。
-異なる解答形式の既存 contest、または既存ソースと選択が矛盾する root
-は書込・実行・送信の前に失敗し、既存内容を保持する。
+variant 解決の優先順位:
 
-既存の `language` は提出フォームの選択指定であり、runtime の代替ではない。
-未指定時は runtime の公式選択名から導出する。既存の Rust の
-`language: "rust"` や正確な公式 Rust 名を維持し、過去に設定された
-非対応の指定から新 runtime を推測しない。指定が runtime と矛盾すれば
-具体的なエラーを示す。TUI の設定は対応する runtime/提出言語のみ表示する。
-未対応の選択肢を列挙して実行できるように見せない。
+1. 明示指定(selector の `@<runtime>` 接尾辞、`--runtime` フラグ、
+   単一問題への `atc join --language`、TUI の variant 選択)を
+   最優先とし、単一問題への明示選択は `selections.json` に
+   永続化する。
+2. `selections.json` に有効な値があればそれを使う。ソース削除等で
+   利用不可なら未設定として次へ進む。
+3. 利用可能 variant が1系統だけならそれを使う。`.py` のみの問題は
+   `python`/`pypy` の2 variant が利用可能であり、root `runtime`
+   が Python 系ならそれを、Rust なら `python`(CPython)を既定と
+   する。
+4. Rust と Python のソースが同居し選択が定まらない問題は
+   ambiguous とする。明示対象の test/submit は候補を列挙して
+   失敗し、裸の一括 test ではその問題を理由つきで skip して
+   他の問題を続行する。推測で対象を決めない。
 
-### 0.2 ワークスペースの共通形と生成
+root `config.json` の `runtime` は新規解答の既定値に役割を限定
+する: `atc init --language` の初期値、`atc join --language` 省略時、
+`.py` のみ問題の Python 系既定、TUI 設定表示。既存問題の variant
+を root runtime が上書きすることはない。`language` は従来どおり
+提出フォームの選択 override であり runtime を変更しない。
 
-言語に関係なく identity は (contest, task)、解答スロットは
-`<contest>/src/<label>.<ext>`、ケースと公式メタデータは
-`<contest>/cases/<label>/` である。同一の scope/index/selector を使い、
-`problem.json` に runtime やローカルの絶対パスを混ぜない。Rust の ext は
-rs、Python/PyPy の ext は py。Rust の standalone package、Cargo manifest、
-既存環境の検証と更新は §5 の契約を保持する。Python contest は Cargo
-ファイルを要求も生成もせず、同じ src/cases 構造を Python の解答形式で
-認識する。問題メタデータの公式 identity と境界検証を根拠に認識し、
-ただの src ディレクトリを contest と誤認しない。
+### 0.2 join / get / ワークスペース構造
 
-- Python の新規解答は `.atc/template.py` を UTF-8 のまま複製する。
-  初期化では欠落時にのみ最小の標準ライブラリベースの雛形を配置する。
-  Python root では template.rs、rust.toml、rust-toolchain.toml、
-  Cargo.toml / Cargo.lock、.cargo 設定を新規生成しない。
-- 既存ソース（空ファイルを含む）、自作ケース、利用者の Python プロジェクト
-  設定は上書きしない。全項目の衝突確認・リンク拒否・旧 layout の拒否・
-  異なる contest の claim 拒否・statement-only 問題・get のサンプル更新は
-  §5 と同じ。CLI/TUI/Watch-Join で共通の materialize を使う。
-- 問題 ID、label、問題 URL、解答ファイルパスによる既存 selector を
-  保持し、.py のパスも同じ identity に解決する。Windows の区切り文字、
-  空白・非 ASCII の親ディレクトリを含め、相違を推測で補わない。
-- Python contest は atc なしでも移動・編集・直接実行できる。
-  standalone contest として採用する場合は `atc init --language python`
-  または pypy で実形式を明示する。既存公式 metadata とソースを検証し、
-  正常な認識・テスト・提出ができることを保証する。
+- `atc join <ref> [--language <rust|python|pypy>]` は問題ごとの
+  variant を明示できる。`--language` 省略時は root runtime を
+  既定とする。既存問題へ異なる `--language` を指定した join は
+  その variant のソースを追加生成し、既存ソース・ケース・他
+  variant の結果を保全する。同一 variant の再 join は従来どおり
+  ケース更新のみ。`--language` は init と同じ綴りを使う。
+  単一問題への `--language` 指定 join が成功すると、その variant
+  を `selections.json` の選択として記録し(§0.1)、続く引数なしの
+  `test`/`submit`/TUI 操作は言語を再指定しない。コンテスト一括
+  join と `--language` 省略時は既存の個別選択を書き換えない。
+- contest project は Rust variant を1つでも持てば §5 の Cargo
+  package 契約を持ち、Python variant のみなら Cargo ファイルを
+  要求も生成もしない。同一 contest 内で `a.rs` と `b.py` が
+  共存でき、`src/` に未知の拡張子や形式不一致のソースを置くことは
+  従来どおり拒否する。manifest の `[[bin]]` は Rust variant の
+  みに対応する。
+- `problem.json`・ケース・公式 identity・scope/selector の既存
+  契約は不変。selector は `src/<label>.<ext>` の拡張子を variant
+  family の手がかりとして使い、`contest/task@<runtime>` 形式で
+  runtime を明示できる(裸の `contest/task`・task ID・label は
+  選択 variant を指す)。
+- `atc get` はケースのみを更新し variant に依存しない(不変)。
 
 ### 0.3 doctor / test / prepare
 
-Python は project-local の mise 等で利用者が既に用意した interpreter を
-使う。`.atc/python.toml` の任意の `interpreter` は単一の実行ファイル名
-またはパスであり、cwd は atc root、指定した実行ファイルを解決して
-contest cwd で直接起動する。シェル文字列・任意引数・任意コマンド
-テンプレートを導入しない。未指定の CPython は PATH 上の python、
-次いで未発見時の python3、PyPy は pypy3、次いで未発見時の pypy。
-実行可能な候補を `sys.implementation.name` と版で検証し、
-異なる implementation、起動不能、非対応の Python 2 を明示失敗にする。
-異なる実装へ自動フォールバックしない。doctor は選択 runtime・解決した
-実行ファイル・実測版、公式の参照版との差を表示する。Python 選択時に
-未導入の Rust/Cargo を FAIL にせず、Rust 専用の同期・inspect/apply は
-適用外と案内する。doctor と test は同じ runtime 解決を共有する。
-
-公式の [言語・ライブラリ一覧](https://img.atcoder.jp/file/language-update/2025-10/language-list.html)
-（[公式告知](https://atcoder.jp/posts/1580)）を版・実行条件の出典にする。
-この一覧では CPython 3.13.7、PyPy 3.11-v7.3.20 が対象で、Codon は
-別 backend のため対象外。最新公式情報は release 時に再照合する。
-ローカルと公式の版の不一致は明示するが、同一 implementation の
-Python 3 での練習そのものを禁止せず、公式環境との一致を主張しない。
-通常テストでは選択 interpreter で保存済みソースを構文確認し、各ケースを
-contest cwd から個別の child process として起動する。公式の
-`-X int_max_str_digits=0` を実行時に指定し、stdin・stdout・stderr の
-回収、timeout・プロセス回収、期待値比較は既存 engine を利用する。
-構文不正は CE 相当でケースを実行せず、実行時例外は RE、timeout は TLE、
-不一致は WA。成功時 stderr も既存の閲覧経路で確認できる。
-実行ファイルの誤選択や起動失敗は環境エラーとして区別する。
-`--list` は interpreter 起動も結果更新もしない。
-`test --prepare` は選択ソースの構文確認のみを行い、解答本体を
-実行しない。ユーザーの src に pycache を生成しない。
-`--dependencies-only` は Cargo の機能であり Python では明示的に
-適用外とする。Python パッケージや仮想環境の新規作成・更新・全公式
-ライブラリの導入は atc の責務ではない。利用者が管理する環境で
-標準ライブラリ・インストール済みパッケージを使える。
-公式の事前実行、全環境変数・依存・制限の完全模倣は保証しない。
+- Python interpreter 設定 `.atc/python.toml` は runtime 別に持つ:
+  `[interpreter] python = "..."` / `[interpreter] pypy = "..."`
+  を任意指定とし、未指定時は従来の PATH 探索(CPython: `python`→
+  `python3`、PyPy: `pypy3`→`pypy`)を使う。旧形式のトップレベル
+  `interpreter = "..."` は互換のため残し、実行ファイルを probe
+  して implementation が一致する runtime の設定として解釈する。
+  probe 不能な旧設定は具体的な修正案内つきで失敗する。
+- `atc test` は選択問題の選択 variant のみを実行する。engine の
+  dispatch は問題ごとの variant から family/runtime を決め、
+  Python 系はその runtime の interpreter を使う。同一 run 内で
+  同じ runtime の interpreter は共有解決する。
+- `atc test --runtime <r>` は選択問題をその variant に限定する。
+  単一問題への明示選択は `selections.json` を更新し、複数問題・
+  裸実行では絞り込みとしてのみ働き保存選択を一括変更しない。
+- `atc test --prepare`・`--dependencies-only`・`--list` の既存
+  契約は variant 解決後のソースに対して同じ意味を持つ
+  (`--dependencies-only` は Rust variant のみ)。
+- doctor は workspace で実際に使われる runtime の実行環境を検査
+  する: Rust variant があれば cargo/rustc、Python variant が
+  あればその runtime の interpreter を実測・公式参照版と照合する。
+  未使用 runtime の未導入を FAIL にしない。
 
 ### 0.4 提出と結果の同一性
 
-提出の前に確定する plan は問題 identity、実ソースパスとバイトの hash、
-runtime、要求言語、公式の version 付き表示名と一意な ID を持つ。
-`--language` は同じ runtime 内の選択を明示するための override であり、
-解答形式や interpreter を変更しない。Python の `python` は CPython のみ、
-`pypy` は PyPy のみを意味する。Rust の現行 strict matching を保持し、
-実際の公式フォームから完全一致の表示名または該当 implementation の
-一意な版付き候補を解決する。ID の固定値、部分一致での Codon/他言語への
-誤選択、曖昧・欠落・共有 ID の推測を禁止する。
+- SubmitPlan は選択 variant の runtime・実ソースパスとバイト
+  hash・公式言語の一意解決を持つ(v3.5.0 の plan 契約を variant
+  解決へ接続したもの)。`--language` は variant runtime 内の
+  公式フォーム選択 override であり runtime を変更しない。
+- variant が ambiguous・未選択で解決できない submit は推測せず
+  失敗する。submit の per-problem lock は `(contest, task,
+  runtime)` をキーとし、異なる variant の提出を互いに妨げない。
+- handoff・Turnstile・最終 Submit・draft 保全・送信回数 0 の
+  安全契約は v3.5.0 から不変。
 
-CLI/TUI が表示・確認した plan と、HTTP 送信またはブラウザー handoff の
-実ソース・言語 ID を一致させる。確認以降のソース・runtime・公式フォーム
-選択の変化、別問題、異なる実装、リンクを送信前に拒否する。
-既存 #875・#935 の送信前検証・draft 保全・本人による最終 Submit・
-未送信/不明の区別・重複送信禁止を弱めない。拡張が準備するフォームは
-Python でも実際の選択とソースを読み戻して照合する。手動復旧案内でも
-選択 runtime に対応した .py/.rs と公式言語を表示する。
+### 0.5 結果ストアと判定の独立性
 
-結果ストアのキーは既存の (contest, task) を維持し、テストの根拠に
-解答形式・runtime と実行環境 identity（解決先・実装・版・実行条件）を
-含める。CPython↔PyPy、実行環境やソース、全ケースの変更、CE/失敗、
-部分実行、根拠不明の旧結果では現行の全件 PASS と表示しない。
-TUI と拡張は同一の活動/結果 projection を使う。ローカル PASS は
-公式 AC ではなく、既存の提出 ID 特定・公式判定の契約を維持する。
-Rust のビルド/依存/実行/結果の既存保証は保持する。
+- `.atc/results/<contest>/<task>.json` は `tests` を runtime 別
+  の map(`rust`/`python`/`pypy` → TestResultFile)へ拡張し、
+  `submits` 履歴は共有のまま各 entry に `runtime` を記録する。
+  旧 `test` 単一スロットの帰属は保存済み provenance fingerprint
+  を各 variant の現行 snapshot と照合して決める: 一意に一致
+  した variant の `tests` エントリへ写し、一致ゼロ・複数・
+  fingerprint 非所持の記録は帰属不能として `test` スロットに
+  保全する(未帰属・未検証のまま破棄・上書き・他 variant への
+  誤帰属をしない)。帰属は実行順や現在の選択設定に依存せず、
+  provenance の捏造もしない。`tests` map が存在する間、読み
+  出しは `tests` のみを見て旧スロットを他 variant の根拠に
+  しない。帰属判定は `record_test` の書き込み経路で行うため、
+  帰属不能→後に帰属可能へ変化した記録は次回の test 実行まで
+  未検証のまま保全される(過剰に信用しない方向にのみ倒れる)。
+- TestResultFile の provenance fingerprint は v3.5.0 の契約を
+  維持し、runtime・interpreter identity・ソース・ケースを束縛
+  する。異なる variant の PASS/STALE/UNVERIFIED は互いに独立
+  であり、他言語の PASS を現行 variant の根拠にしない。
+- TUI・拡張 projection は variant(runtime)を結果・活動に含め、
+  同一の projection 契約を共有する。
 
-### 0.5 受入の分離
+### 0.6 TUI / CLI / エディター導線
 
-ticket では変更面の unit/contract test と現行 worker gate を使い、
-実施していない重い検証を成功扱いしない。Python の実行経路は
-CPython/PyPy の実 interpreter を用いた PASS/WA/RE/TLE/CE、stderr、
-部分/古い結果、既存ファイル保全、Rust 無し環境、path/リンク拒否を
-対象にし、言語ごとの結果・誤指定・複数候補・不正 ID・変更後・
-handoff の送信回数 0 の反例をテストする。release freeze では
-macOS/Windows/Linux で公開候補を実行し、CLI/TUI の同じ操作経路と
-実際の公式フォーム準備を最終 Submit 手前まで照合する（専用ブラウザー
-プロファイル、実提出なし）。fixture と実機・実公式ページ・人間受入を
-区別し、実機未実施範囲は独立して記録する。利用者向け README /
-install / CLI / settings / TUI / browser / troubleshooting を新契約へ
-同期し、Rust だけを前提とする旧案内で Python 利用者を誤誘導しない。
+- TUI の問題行は選択 variant の badge(runtime)と判定を表示し、
+  variant picker で利用可能 variant と各判定を一覧・選択できる
+  (選択は `selections.json` に永続化)。picker は未作成の言語
+  variant も列挙し、選ぶと join core でその variant のソースを
+  取得してから選択する — 既存問題への別言語追加を TUI だけで
+  完遂できる。Join オーバーレイは取得時に言語
+  (`rust`/`python`/`pypy`/workspace 既定)を選べ、単一問題の取得は
+  CLI と同じく `selections.json` に記録する。保存時テストは保存
+  されたソースが属する variant を対象にする。
+- TUI は選択問題の解答ソースを設定済みエディターで開く操作を
+  提供する(`$VISUAL`/`$EDITOR`、未設定時は OS 既定の起動方法)。
+  問題ページを開く `o` とは別経路とし、daemon・常駐機構は
+  増やさない。variant を解決できない問題では任意の
+  Rust/Python へフォールバックせず、variant picker を開いて
+  選択を案内する。
+- 設定 overlay の `runtime` 行は「新規解答の既定 runtime」を
+  編集するものに変わり、既存問題の variant を一括変更しない。
+  `language` override の既存契約は不変。
+- CLI の join/test/submit は TUI と同一の variant 解決・永続化
+  コアを使い、CLI/TUI で結果が分岐しない。
+- README/install/practice/CLI/settings/TUI/browser の案内を
+  本契約へ同期し、Python の最短経路を Rust の準備から分離する。
+  旧 SHA 固定リンクを現行版へ整合させ、mise install(バイナリ
+  導入)と作業場の版選択を混同しない。
+
+### 0.7 受入
+
+ticket では変更面の unit/contract test と現行 worker gate を使う。
+variant 解決・混在パッケージ・旧結果読込み・variant 別
+provenance・submit 対象同一性・ambiguous の拒否を対象にし、
+Rust 回帰・CPython/PyPy 実 interpreter・複数 variant の独立判定を
+検証する。release freeze では macOS/Windows/Linux で公開候補を
+実行し、CLI/TUI の同じ操作経路と実際の公式フォーム準備を最終
+Submit 手前まで照合する(専用ブラウザー、実提出なし)。
+v3.5.0 タグを比較基準とし、実機未実施範囲は独立して記録する。
+
 
 ## 1. 目的と非目標
 
@@ -261,15 +287,15 @@ help を表示する。
 | `atc login [--show-pairing-url]` | AtCoder ログイン | ブラウザーを開いて操作を待つ。手動ペアリング URL は明示オプション時のみ表示し、活動記録には保存しない。完了時はアカウント名を表示 |
 | `atc extension` | 拡張 export | 同梱 MV3 拡張を `.atc/browser-extension/` へ書き出しパスを表示。login・ネットワーク不要。`atc login` と同一の export 処理。`--json` は `{path, files}` |
 | `atc logout` | 資格情報破棄 | 削除した credential の種別のみ表示 |
-| `atc join <target>` | 問題準備 | target はコンテスト ID(`abc350`)・問題参照(`abc350_a`)・task URL・問題 URL。collection cwd で実行し `<root>/<contest>/` の独立パッケージを生成/更新(§5)。コンテスト指定で配下全問題を一括準備。終了済みコンテストは `/register` POST を投げず practice として扱う(§5)。次は `atc test` と案内 |
+| `atc join <target> [--language rust\|python\|pypy]` | 問題準備 | target はコンテスト ID(`abc350`)・問題参照(`abc350_a`)・task URL・問題 URL。collection cwd で実行し `<root>/<contest>/` の独立パッケージを生成/更新(§5)。`--language` は問題の variant を明示し、省略時は root runtime が既定(§0.1, §0.2)。単一問題への `--language` 指定が成功するとその variant が `selections.json` に記録され、コンテスト一括・言語省略では既存の個別選択を変えない。コンテスト指定で配下全問題を一括準備。終了済みコンテストは `/register` POST を投げず practice として扱う(§5)。次は `atc test` と案内 |
 | `atc get [problem]` | 再取得 | `cases/` サンプルと `problem.json` 制約の更新。`src/<label>.<ext>`・ユーザーケースは保持。差分があれば変更ファイル一覧 |
-| `atc test [problem] [--case N] [--timeout SEC] [--verbose\|--list]` | ローカルテスト | ファイル名つきの判定一覧と全失敗の入力・期待出力・stdout・stderr・再実行コマンド。単独ケースまたは `--verbose` は成功分も表示し、`--list` は実行・結果更新なしで入出力を表示。runtime で実行系が分かれる: Rust は contest project 内で `cargo build --bin <label>`、Python/PyPy は構文確認のうえ各ケースを選択 interpreter の個別プロセスで実行(§0.3)。既定 timeout 30 秒 |
+| `atc test [problem] [--runtime rust\|python\|pypy] [--case N] [--timeout SEC] [--verbose\|--list]` | ローカルテスト | ファイル名つきの判定一覧と全失敗の入力・期待出力・stdout・stderr・再実行コマンド。単独ケースまたは `--verbose` は成功分も表示し、`--list` は実行・結果更新なしで入出力を表示。選択問題の選択 variant を実行し(§0.1)、`--runtime` は variant を明示・絞り込む。実行系は variant で分かれる: Rust は contest project 内で `cargo build --bin <label>`、Python/PyPy は構文確認のうえ各ケースをその runtime の interpreter の個別プロセスで実行(§0.3)。既定 timeout 30 秒 |
 | `atc test [problem] --prepare [--dependencies-only]` | 競技前のビルド準備 | 選択した 1 問題をテストと同じ実行系で準備。Rust は選択した 1 問題をテストと同じ Cargo 設定でビルドし、依存のみを指定した collection では選択済み Rust 環境から生成した一時パッケージをビルド、問題指定時とコンテスト内では `cargo fetch` を実行。Python/PyPy は選択ソースの構文確認のみで、`--dependencies-only` は適用外(§0.3) |
-| `atc submit [problem] [--language PATTERN]` | 提出と結果確認 | `src/<label>.<ext>` を提出 → Turnstile が必要ならブラウザー handoff で公式フォームを準備(未送信) → 判定結果(AC/WA/…と実行時間)と結果ページ URL を表示。`--language` 省略時は `.atc/config.json` の `language`、既定は runtime 由来(§0.4) |
+| `atc submit [problem] [--runtime rust\|python\|pypy] [--language PATTERN]` | 提出と結果確認 | 選択 variant の `src/<label>.<ext>` を提出 → Turnstile が必要ならブラウザー handoff で公式フォームを準備(未送信) → 判定結果(AC/WA/…と実行時間)と結果ページ URL を表示。`--runtime` は variant を明示し、`--language` は runtime 内の公式言語 override(§0.4)。両方省略時は選択 variant と `language` 設定に従う |
 
 - `atc submit` の提出 ID 特定契約(#768): baseline 取得 → POST →
-  新規行の特定を `(contest, task)` 単位の OS advisory lock
-  (`.atc/submit/<contest>-<task>.lock`)で直列化し、CLI/TUI の
+  新規行の特定を `(contest, task, runtime)` 単位の OS advisory lock
+  (`.atc/submit/<contest>-<task>-<runtime>.lock`)で直列化し、CLI/TUI の
   同時実行でも baseline→POST→ID 確定が交錯しないようにする
   (判定ポーリングは lock 区間外)。baseline は
   POST 直前に取り、`submissions/me` の表欠落・行破損・未認証は
@@ -309,16 +335,21 @@ help を表示する。
 
 ユーザーの競プロ作業は **collection root**(任意のユーザー所有
 ディレクトリ)と、その配下の **contest project**(1 コンテスト =
-1 独立パッケージ)で構成する。パッケージのソース形式は atc root の
-runtime(§0.1)が一意に決める: Rust は独立 Cargo パッケージ、
-Python/PyPy は Cargo ファイルを持たない `.py` パッケージで、
-`src/`+`cases/` の構造は共通する(§0.2)。collection 自体に
-`Cargo.toml`・Cargo workspace・`src/`・`cases/` を要求も生成もしない。
+1 独立パッケージ)で構成する。解答 variant は問題単位で
+`(contest, task, runtime)` により決まる(§0.1): `rust` は
+`src/<label>.rs` と Cargo package 契約、`python`/`pypy` は
+`src/<label>.py` で Cargo ファイルを持たない。Rust variant を
+持つ contest は独立 Cargo パッケージ、Python variant のみの
+contest は `.py` パッケージで、`src/`+`cases/` の構造は共通し、
+同一 contest 内での Rust/Python 混在を許容する(§0.2)。
+collection 自体に `Cargo.toml`・Cargo workspace・`src/`・
+`cases/` を要求も生成もしない。
 旧「全コンテストを 1 パッケージに集約する single-package
 ワークスペース」は廃止した(#774。旧レイアウトの併存・読み込み・
 移行コードは存在しない)。以下のツリーと §5.1 の契約は Rust
-パッケージの形を示す;Python/PyPy では `Cargo.toml`・`Cargo.lock`・
-`.cargo` を生成せず、解答ソースは `src/<label>.py` となる。
+variant を持つパッケージの形を示す;Python のみの contest では
+`Cargo.toml`・`Cargo.lock`・`.cargo` を生成せず、解答ソースは
+`src/<label>.py` となる。
 
 ```text
 atcoder/                    # user-owned collection root
@@ -347,17 +378,19 @@ atcoder/                    # user-owned collection root
 
 ### 5.1 contest project の契約
 
-- `<collection>/<contest>/` は**独自の `[package]` を持つ standalone
-  Rust パッケージ**であり、祖先の Cargo workspace に所属しない。
-  生成マニフェストはルートパッケージとして `[workspace]` テーブルを
-  持ち、祖先 workspace への吸収・設定継承を防ぐ。`src/lib.rs` 等の
-  ダミーは置かない。
-- 問題の解答ソースは Cargo 標準の `src/<label>.rs` に置き、
+- `<collection>/<contest>/` は Rust variant を持つ場合**独自の
+  `[package]` を持つ standalone Cargo パッケージ**であり、祖先の
+  Cargo workspace に所属しない。Python variant のみの contest は
+  Cargo ファイルを持たない。生成マニフェストはルートパッケージ
+  として `[workspace]` テーブルを持ち、祖先 workspace への
+  吸収・設定継承を防ぐ。`src/lib.rs` 等のダミーは置かない。
+- 問題の解答ソースは variant ごとに `src/<label>.rs`(Rust)または
+  `src/<label>.py`(Python/PyPy)に置く。Rust variant は
   `Cargo.toml` に `[[bin]] name = "<label>", path = "src/<label>.rs"`
   を明示する。ケースと公式メタデータは `cases/<label>/`(`sample_N.*`
-  + ユーザー追加ケース + `problem.json`)に集約する。問題 1 件が
-  `src/` と `cases/` の 2 箇所に現れるのはこの対応だけであり、
-  それ以外の atc 固有ディレクトリは作らない。
+  + ユーザー追加ケース + `problem.json`)に集約し、variant 間で
+  共有する。問題 1 件が `src/` と `cases/` の 2 箇所に現れるのは
+  この対応だけであり、それ以外の atc 固有ディレクトリは作らない。
 - `cargo build --bin a`・`cargo run --bin a`・rust-analyzer が
   atc なしでそのまま動く。atc 固有のビルド設定・依存・runner は
   生成しない。
@@ -432,8 +465,9 @@ atcoder/                    # user-owned collection root
 
 cwd から操作対象を一意に解決する。境界は「`.atc/` を持つ最も近い
 祖先」(atc root = collection または standalone contest)と、その
-配下の contest package(Cargo.toml + `problem.json` を持つ問題
-ディレクトリを 1 つ以上含むディレクトリ)で決まる。
+配下の contest package(`problem.json` を持つ問題ディレクトリを
+1 つ以上含むディレクトリ。Cargo.toml の有無は variant に依存、
+§5.1)で決まる。
 
 - collection cwd: `atc join abc350` が `abc350/` を生成。
   `atc join abc351_a` はそのコンテストと選択問題のみ作成/更新。
@@ -447,10 +481,13 @@ cwd から操作対象を一意に解決する。境界は「`.atc/` を持つ�
   問題。selector を付けた場合は属するコンテスト内で解決する。
 - 一意に定まらない対象(複数コンテストに同名 label 等)は推測せず
   ambiguous エラーで候補を列挙する。submit は特に対象を推測しない。
-  selector は `src/<label>.rs`・`<contest>/src/<label>.rs`(ソース
-  パス、大小文字非区別)・`contest/label`(dir 形式)・`contest/task`
+  selector は `src/<label>.<ext>`・`<contest>/src/<label>.<ext>`
+  (ソースパス、大小文字非区別。拡張子は variant family の
+  手がかり、§0.2)・`contest/label`(dir 形式)・`contest/task`
   (公式 identity key、改名済み standalone package も解決)・公式
-  task ID・contest 名・裸 label の順で解決する。
+  task ID・contest 名・裸 label の順で解決する。問題 selector
+  には `@<runtime>` 接尾辞で variant を明示でき、単一問題への
+  明示選択は `selections.json` を更新する(§0.1)。
 - CLI と TUI は同一の scope resolver を共有し、TUI 独自の
   フォールバック・別名規則を持たない。TUI のジョブ selector と
   結果キーは `contest/task` の複合 identity を使い、裸 label や
@@ -471,13 +508,14 @@ contest project のファイル群から再構成できる)。
   template.rs         # 新規解答の Rust 雛形(チーム共有のため gitignore しない)
   template.py         # 新規解答の Python 雛形(チーム共有のため gitignore しない)
   rust.toml           # 競技用 Rust の利用者設定
-  python.toml         # 競技用 Python interpreter の利用者設定(任意)
+  python.toml         # 競技用 Python/PyPy interpreter の利用者設定(任意、runtime 別)
+  selections.json     # 問題ごとの選択 variant(ローカル状態)
   bridge.json         # loopback bridge の port/service token(0600)
   credentials/
     session.json      # REVEL_SESSION 等(0600)
   activities/         # <pid>-<seq>.json: 実行中ジョブ 1 件 = 1 ファイル
-  results/            # <contest>/<task>.json: test/submit 最新結果
-  submit/             # <contest>-<task>.lock: submit 直列化ロック
+  results/            # <contest>/<task>.json: runtime 別 test + submit 最新結果
+  submit/             # <contest>-<task>-<runtime>.lock: variant 別 submit 直列化ロック
   cache/              # contests/diffs/history_*/submissions_* (TTL、gitignore)
   workspace.lock      # contest project 更新の直列化ロック
   .gitignore          # 上記 runtime の除外
@@ -488,11 +526,14 @@ contest project のファイル群から再構成できる)。
   derived state であり、`.atc/` が欠損・破損してもソースとケースは
   ネイティブツールから常に利用できる。
 - `.atc/.gitignore` は `credentials/` `bridge.json` `activities/`
-  `results/` `cache/` `workspace.lock` `submit/` を除外する。
+  `results/` `selections.json` `cache/` `workspace.lock` `submit/`
+  を除外する。
   `config.json`、`template.rs`/`template.py`、`rust.toml`/
-  `python.toml` は Git で共有できる。
+  `python.toml` は Git で共有できる。`selections.json` は
+  ローカル状態であり共有しない(§0.1)。
 - `activities/<pid>-<seq>.json`・`results/<contest>/<task>.json`・
-  submit ロックは `(contest, task)` の複合 identity でキー付けし、
+  submit ロックは `(contest, task)`(submit ロックは
+  `(contest, task, runtime)`)の複合 identity でキー付けし、
   同名 label を持つ別コンテストと衝突しない(ファイル名は公式
   ID 由来の安全な文字種のみ、危険文字は拒否)。
 - `cache/` は外部データのローカルファースト TTL キャッシュ
@@ -516,8 +557,12 @@ contest project のファイル群から再構成できる)。
   再実行して追加できる。`--language` は `.atc/config.json` の
   `runtime` を保存し、保存済み runtime と矛盾する再指定は拒否する
   (§0.1)。
-- `atc join <target>` は contest package を `<root>/<contest>/` に
-  生成/更新する。全問題 join は tasks 表の公式識別子で label を
+- `atc join <target> [--language rust|python|pypy]` は contest
+  package を `<root>/<contest>/` に生成/更新する。`--language` は
+  問題の variant を明示し、省略時は root runtime が既定(§0.1)。
+  既存問題に異なる variant を join した場合はその variant の
+  ソースを追加生成し、既存ソース・ケース・他 variant の結果を
+  保全する(§0.2)。全問題 join は tasks 表の公式識別子で label を
   決め、問題ごとに `src/<label>.<ext>`(解答雛形。Rust は `.rs`、
   Python/PyPy は `.py`、§0.2)と
   `cases/<label>/`(`sample_N.*` + `problem.json`)を
@@ -528,7 +573,7 @@ contest project のファイル群から再構成できる)。
   失敗する。既存の `src/<label>.<ext>`・ユーザーケース・マニフェスト
   内容は上書きしない。
 - CLI の全問題・単問 join と TUI の join・Watch-Join は同一経路で、
-  書き込み前に workspace の runtime に対応する解答テンプレート
+  書き込み前に各 variant の解答テンプレート
   (`.atc/template.rs` または `.atc/template.py`)を一度読み込む。
   新規解答にその UTF-8 の内容をそのまま複製する。欠落時は組込みの
   既定値を使い、読み取り不能・不正 UTF-8・非通常ファイル・リンクは
@@ -538,7 +583,7 @@ contest project のファイル群から再構成できる)。
   できる。空ファイルを含む既存解答を保持し、Rust では生成後は
   contest 単体で Cargo を実行できる(§5.2)。Python contest は Cargo
   ファイルを持たず、`src/<label>.py` を直接実行できる(§0.2)。
-- 新規コンテストは [公式 Rust 環境](rust-environment.md) を解決し、
+- Rust variant を生成するコンテストは [公式 Rust 環境](rust-environment.md) を解決し、
   `rust-toolchain.toml`、`Cargo.toml`、`Cargo.lock`、`.cargo/config.toml` を
   揃える。公式検証結果は `.atc/cache/rust-environment.json` に置き、
   明示設定は `.atc/rust.toml` に置く。既存コンテストの Rust 環境は、
@@ -973,6 +1018,16 @@ release-3.2.0 での契約変更:
   パレットで今の TUI セッションの自動ビルドを許可すると、選択問題の
   保存を 400 ms まとめて先行ビルドする。`auto_test_on_save` が有効なら
   自動テストを実行する。セッション開始時は毎回未許可とする。
+- 問題行は選択 variant の badge(runtime)とその判定を表示し、
+  variant picker で利用可能 variant と各判定を一覧・選択できる
+  (選択は `selections.json` に永続化、§0.1/§0.6)。picker は未作成の
+  言語 variant も列挙し、選択すると join core でそのソースを取得
+  してから選択を記録する。Join オーバーレイは取得時に言語を選べる
+  (§0.6)。保存時テスト・submit は保存/選択された variant を対象に
+  する。選択問題の解答ソースを設定済みエディターで開く操作を提供
+  する(`$VISUAL`/`$EDITOR`、未設定時は OS 既定、§0.6)。variant を
+  解決できない場合は picker で選択を案内し、任意の variant へは
+  フォールバックしない。
 - 複数問題のテストでは問題単位で判定を表示・保存してから次の問題を
   ビルドする。ビルド・実行・全体の経過時間を表示し、JSON には
   ケースごとの入力読込・起動・終了待ち・出力回収時間も含める。
@@ -1009,15 +1064,19 @@ release-3.2.0 での契約変更:
   Recent Submissions(Overlay を開いた時のみ fetch、TTL 2 分)、
   Rate Calculator(オフライン純粋計算、`src/rating.rs`)。
 - **Settings Overlay**(`,` / Palette): `config.json` へ atomic 保存、
-  実行中 TUI と以後の CLI に即時反映。runtime の選択肢は workspace
-  の言語系統で決まり、Python/PyPy workspace では CPython↔PyPy の
-  runtime 切替を、Rust workspace では build profile を表示する
+  実行中 TUI と以後の CLI に即時反映。`runtime` 行は新規解答の
+  既定 runtime を編集し、既存問題の variant を一括変更しない
+  (§0.1/§0.6)。問題ごとの variant 切替は問題行の variant picker
+  が担う。Python 系 workspace では CPython↔PyPy の既定を、
+  Rust を含む workspace でも同じ既定編集として表示する
   (§0.1)。runtime を変えると `language` override は同時に解除され、
-  提出言語は新 runtime の既定へ戻る。
+  提出言語は新既定へ戻る。
 - **Command Palette**(`Ctrl+P` / `:`): fuzzy 検索・カテゴリタグ・
   全操作へのジャンプ。
-- Modal: Join、Submit Confirm(未 PASS 時は警告バッジ)、Doctor、
-  Help。
+- Modal: Join(対象と取得言語を入力。言語は `Tab` で
+  既定/`rust`/`python`/`pypy` を巡回し、単一問題では CLI の
+  `--language` と同じく選択を `selections.json` に記録する)、
+  Submit Confirm(未 PASS 時は警告バッジ)、Doctor、Help。
 
 ### 8.5 コンテスト認識と問題メタデータ
 

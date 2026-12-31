@@ -12,7 +12,7 @@ use crate::workspace::init_project;
 use crate::workspace::scope::ScopeKind;
 use crate::workspace::{ContestProject, ProblemInfo, Scope};
 
-use super::{SubmitApproval, submit_solution_inner};
+use super::{SubmitApproval, SubmitTarget, submit_solution_inner};
 
 fn parsed_form(task: &str, options: &str, extra: &str) -> crate::parse::submit::SubmitForm {
     crate::parse::submit::parse_submit_form(&format!(
@@ -33,7 +33,9 @@ const ACCEPTED: &str = "HTTP/1.1 302 Found\r\nLocation: /contests/abc350/submiss
 #[test]
 fn preflight_sends_exact_rust_id_task_and_source_once() {
     let (_dir, root, scope) = fixture();
-    let problem = crate::workspace::scope::select_problem(&scope, Some("a")).expect("problem");
+    let problem = crate::workspace::scope::select_problem(&scope, Some("a"))
+        .expect("problem")
+        .problem;
     let source = "fn main() {}\n";
     fs::create_dir_all(problem.source_path().parent().expect("src")).expect("src dir");
     fs::write(problem.source_path(), source).expect("source");
@@ -42,9 +44,16 @@ fn preflight_sends_exact_rust_id_task_and_source_once() {
         &format!(r#"<option value="3010" selected>Python (3.11.0)</option>{RUST_OPTION}"#),
         "",
     );
-    let plan =
-        super::preflight::plan_for_form(&root, problem, source.to_owned(), "rust", &form, true)
-            .expect("verified plan");
+    let plan = super::preflight::plan_for_form(
+        &root,
+        problem,
+        crate::workspace::runtime::Runtime::Rust,
+        source.to_owned(),
+        "rust",
+        &form,
+        true,
+    )
+    .expect("verified plan");
     let client = crate::http::Client::new(root);
     let (result, request) = post_to_fixture(ACCEPTED, |endpoint| {
         super::post_plan(&client, endpoint, &plan, form.csrf_token)
@@ -63,7 +72,9 @@ fn wrong_ambiguous_challenged_or_edited_submission_cannot_reach_loopback() {
     use std::net::TcpListener;
 
     let (_dir, root, scope) = fixture();
-    let problem = crate::workspace::scope::select_problem(&scope, Some("a")).expect("problem");
+    let problem = crate::workspace::scope::select_problem(&scope, Some("a"))
+        .expect("problem")
+        .problem;
     let source = "fn main() {}\n";
     fs::create_dir_all(problem.source_path().parent().expect("src")).expect("src dir");
     fs::write(problem.source_path(), source).expect("source");
@@ -78,6 +89,7 @@ fn wrong_ambiguous_challenged_or_edited_submission_cannot_reach_loopback() {
         super::preflight::plan_for_form(
             &root,
             problem.clone(),
+            crate::workspace::runtime::Runtime::Rust,
             source.to_owned(),
             "rust",
             form,
@@ -158,7 +170,9 @@ fn wrong_ambiguous_challenged_or_edited_submission_cannot_reach_loopback() {
 #[test]
 fn challenged_form_returns_manual_instructions_without_credentials() {
     let (_dir, _root, scope) = fixture();
-    let problem = crate::workspace::scope::select_problem(&scope, Some("a")).expect("problem");
+    let problem = crate::workspace::scope::select_problem(&scope, Some("a"))
+        .expect("problem")
+        .problem;
     let html = r#"
         <form action="/contests/abc350/submit" method="POST">
           <input name="csrf_token" value="fixture-csrf">
@@ -195,7 +209,9 @@ fn challenged_form_returns_manual_instructions_without_credentials() {
 #[test]
 fn post_once_classifies_success_rejection_and_lost_response_on_loopback() {
     let (_dir, root, scope) = fixture();
-    let problem = crate::workspace::scope::select_problem(&scope, Some("a")).expect("problem");
+    let problem = crate::workspace::scope::select_problem(&scope, Some("a"))
+        .expect("problem")
+        .problem;
     let client = crate::http::Client::new(root);
     for (response, expected) in [
         (ACCEPTED, None),
@@ -338,8 +354,10 @@ fn linked_source_is_refused_before_any_client_or_post() {
     let err = submit_solution_inner(
         &root,
         &scope,
-        Some("a"),
-        None,
+        SubmitTarget {
+            problem: Some("a"),
+            ..SubmitTarget::default()
+        },
         SubmitApproval::default(),
         &|_| {},
         &|_| {},
@@ -393,8 +411,7 @@ fn linked_problem_metadata_is_refused_before_any_client_or_post() {
     let err = submit_solution_inner(
         &root,
         &scope,
-        None,
-        None,
+        SubmitTarget::default(),
         SubmitApproval::default(),
         &|_| {},
         &|_| {},
@@ -419,8 +436,10 @@ fn junctioned_source_dir_is_refused_before_any_client_or_post() {
     let err = submit_solution_inner(
         &root,
         &scope,
-        Some("a"),
-        None,
+        SubmitTarget {
+            problem: Some("a"),
+            ..SubmitTarget::default()
+        },
         SubmitApproval::default(),
         &|_| {},
         &|_| {},

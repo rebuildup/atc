@@ -1,0 +1,15 @@
+warn scope      browser extension: unverified; submission readiness: unverified
+warn binary     atc 3.6.0: /Users/rebui/work/atc/target/release/atc (not directly on PATH); mise shim in PATH (selected version unverified): /Users/rebui/.local/share/mise/shims/atc; conflicting `atc` in PATH: /Users/rebui/.local/share/mise/installs/github-rebuildup-atc/3.4.2/atc, /Users/rebui/.cargo/bin/atc
+ok   cargo      no Rust answer variant in use
+ok   rustc      no Rust answer variant in use
+ok   browser    Google Chrome
+ok   project    /Users/rebui/work/atc/.tmp/verify-360/ws-pyonly
+warn workspace  no contest packages yet; run `atc join <contest>`
+ok   config     /Users/rebui/work/atc/.tmp/verify-360/ws-pyonly/.atc/config.json
+warn session    not logged in (run `atc login`)
+warn bridge     no bridge.json yet
+warn extension  not exported (run `atc extension`)
+ok   state-dir  /Users/rebui/work/atc/.tmp/verify-360/ws-pyonly/.atc writable
+warn python-runtime CPython 3.14.11 via /Users/rebui/.local/share/mise/installs/python/3.14.11/bin/python selected by `python` (official reference CPython 3.13.7)
+ok   network    https://atcoder.jp
+doctor: all required checks passed

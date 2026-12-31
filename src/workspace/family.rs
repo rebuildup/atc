@@ -1,12 +1,18 @@
-//! Source-family recognition and the one-family-per-root rule
-//! (design doc §0.1, §0.2).
+//! Source-family recognition and per-package variant legality
+//! (design doc §0.1, §0.2, §5).
 //!
-//! Split from `mod.rs` for the 500-line cap. A contest package's
-//! family is grounded in official problem metadata —
-//! `cases/<label>/problem.json` — plus source-file evidence, never
-//! in directory names alone: Rust packages carry `Cargo.toml` +
-//! `src/<label>.rs`, Python/PyPy packages are Cargo-free with
-//! `src/<label>.py`.
+//! Split from `mod.rs` for the 500-line cap. Since v3.6.0 a contest
+//! package is *not* bound to one source family: `src/` may hold
+//! `.rs` and `.py` answers for different problems — or variants of
+//! the same problem — as long as every source is a recognized
+//! `<label>.<ext>` form. The remaining package-level rule is the
+//! Cargo contract: `.rs` sources require the package's `Cargo.toml`
+//! (a Rust variant makes the package a Cargo package, §0.2), while
+//! `.py` sources need none. [`package_family`] still answers "does
+//! this package carry the Rust/Cargo contract or pure-Python
+//! evidence" for callers that need one family (adoption checks,
+//! legacy display paths); per-problem variant resolution lives in
+//! [`crate::workspace::variant`].
 
 use std::fs;
 use std::path::Path;
@@ -16,7 +22,7 @@ use crate::state::WorkspaceRoot;
 use crate::workspace::runtime::Family;
 
 use super::ProblemRef;
-use super::{list_contests, previous_layout_problem_dirs, problem_dirs};
+use super::{previous_layout_problem_dirs, problem_dirs};
 
 /// `true` when `dir` is shaped like a contest package: official
 /// problem metadata under `cases/` — for Rust also the replaced
@@ -92,50 +98,79 @@ pub fn package_family(dir: &Path) -> Option<Family> {
     src_family_evidence(dir)
 }
 
-/// Enforces the one-source-family-per-root rule (design doc §0.1):
-/// every contest package visible from `root` must match the
-/// configured runtime's family. A root mixing Rust and Python
-/// packages — or holding packages of a different family than the
-/// selected runtime — fails before any write, execution, or
-/// submission; existing content is left untouched. Packages without
-/// family evidence defer to the runtime and never mismatch.
+/// The [`Family`] a `src/` entry name belongs to, or `None` for
+/// names that are not variant sources (unknown extensions, dot
+/// files, extensionless entries). Case-insensitive like the rest of
+/// the workspace's source recognition.
+#[must_use]
+pub fn source_family(name: &str) -> Option<Family> {
+    let ext = Path::new(name)
+        .extension()
+        .map(|ext| ext.to_string_lossy().into_owned())?;
+    if ext.eq_ignore_ascii_case("rs") {
+        Some(Family::Rust)
+    } else if ext.eq_ignore_ascii_case("py") {
+        Some(Family::Python)
+    } else {
+        None
+    }
+}
+
+/// Per-package variant legality (design doc §0.1, §0.2): every
+/// regular file directly inside a package's `src/` that claims a
+/// variant family must satisfy the package contract — `.rs`
+/// sources require the package's `Cargo.toml` (any Rust variant
+/// makes the package a Cargo package), `.py` sources need none.
+/// Files that are not variant sources at all (unknown extensions,
+/// dot files, subdirectories such as `src/bin/`) are ignored here:
+/// the adoptability scan refuses them when *joining*, and they are
+/// never mistaken for answers.
 ///
 /// # Errors
 ///
-/// [`crate::workspace::runtime::resolve`] failures (malformed config, unknown
-/// runtime) and family mismatches.
-pub fn check_source_family(root: &WorkspaceRoot, problems: &[ProblemRef]) -> Result<()> {
-    let runtime = crate::workspace::runtime::resolve(root)?;
-    let mut seen = std::collections::BTreeSet::new();
-    for problem in problems {
-        if !seen.insert(problem.package.clone()) {
+/// [`AppError::usage`] naming the package and the offending rule.
+fn check_package_sources(dir: &Path) -> Result<()> {
+    let Ok(entries) = fs::read_dir(dir.join("src")) else {
+        return Ok(());
+    };
+    let manifest = dir.join("Cargo.toml").is_file();
+    for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if !file_type.is_file() {
             continue;
         }
-        if let Some(actual) = package_family(&problem.package)
-            && actual != runtime.family()
-        {
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if source_family(&name) == Some(Family::Rust) && !manifest {
             return Err(AppError::usage(format!(
-                "contest package `{}` uses {} sources but this workspace runtime is `{}`; keep one source format per atc root — move the package to a separate collection or re-run `atc init --language <runtime>` here",
-                problem.package.display(),
-                actual.label(),
-                runtime.as_str(),
+                "contest package `{}` holds Rust sources but no `Cargo.toml`; a Rust variant requires the Cargo package contract — restore the manifest or move the `.rs` files out",
+                dir.display(),
             )));
         }
     }
     Ok(())
 }
 
-/// Source families of every contest package under `root` with
-/// positive evidence, used by `atc init` to refuse mixed or
-/// mismatched workspaces before any `.atc/` state is written.
-/// Evidence-free packages defer to the chosen runtime and are not
-/// listed. Unlike [`super::list_all_problems`] this does not require
-/// valid `problem.json` content — package *shape* is what init must
-/// agree with.
-#[must_use]
-pub fn package_families(root: &WorkspaceRoot) -> Vec<Family> {
-    list_contests(root)
-        .iter()
-        .filter_map(|contest| package_family(&contest.dir))
-        .collect()
+/// Enforces per-problem variant legality across every contest
+/// package visible from `root` (design doc §0.1, §0.2): mixed
+/// Rust/Python `src/` trees are legal, but a `.rs` source without
+/// the package's `Cargo.toml` is a form mismatch and is refused
+/// before any write, execution, or submission. The workspace
+/// `runtime` no longer constrains existing problems — it is only
+/// the default for *new* answers.
+///
+/// # Errors
+///
+/// [`check_package_sources`] failures.
+pub fn check_source_family(_root: &WorkspaceRoot, problems: &[ProblemRef]) -> Result<()> {
+    let mut seen = std::collections::BTreeSet::new();
+    for problem in problems {
+        if seen.insert(problem.package.clone()) {
+            check_package_sources(&problem.package)?;
+        }
+    }
+    Ok(())
 }

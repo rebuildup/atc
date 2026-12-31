@@ -87,26 +87,34 @@ pub(crate) fn diagnose() -> Vec<Check> {
             "submission_readiness": "unverified",
         })),
     ];
-    let python_root = std::env::current_dir()
+    let root = std::env::current_dir()
         .ok()
         .and_then(|cwd| crate::workspace::find_root(&cwd));
-    let python_runtime = python_root
-        .as_ref()
-        .and_then(|root| runtime::resolve(root).ok())
-        .filter(|r| r.family() == runtime::Family::Python);
-    checks.extend(env_checks(python_runtime.is_some()));
+    // Design doc §0.3: inspect the runtimes the workspace actually
+    // uses — the configured default for new answers plus every
+    // resolved problem variant — never an unused runtime's missing
+    // toolchain. Outside a workspace the legacy Rust checks apply.
+    let (rust_used, python_runtimes) = match &root {
+        Some(root) => {
+            let used = crate::workspace::variant::used_runtimes(root);
+            let python: Vec<runtime::Runtime> = used
+                .iter()
+                .copied()
+                .filter(|r| r.family() == runtime::Family::Python)
+                .collect();
+            (used.contains(&runtime::Runtime::Rust), python)
+        }
+        None => (true, Vec::new()),
+    };
+    checks.extend(env_checks(rust_used));
     checks.extend(project::project_checks());
-    match python_runtime {
-        Some(runtime) => {
-            if let Some(root) = &python_root {
-                checks.push(python::interpreter_check(root, runtime));
-            }
+    if let Some(root) = &root {
+        for runtime in python_runtimes {
+            checks.push(python::interpreter_check(root, runtime));
         }
-        None => {
-            if let Ok(cwd) = std::env::current_dir() {
-                checks.extend(rust::checks(&cwd));
-            }
-        }
+    }
+    if rust_used && let Ok(cwd) = std::env::current_dir() {
+        checks.extend(rust::checks(&cwd));
     }
     checks.push(network_check());
     checks
@@ -165,25 +173,26 @@ pub(crate) fn check_rust_override(dir: &Path) -> Result<()> {
     rust::check_explicit_override(dir, override_name.as_deref())
 }
 
-fn env_checks(python: bool) -> Vec<Check> {
+fn env_checks(rust: bool) -> Vec<Check> {
     let mut checks = vec![binary::binary_check()];
-    if python {
-        // Rust/Cargo is not part of the Python execution contract;
-        // missing tools must not read as failures (design doc §0.3).
-        checks.push(Check::ok(
-            "cargo",
-            "not applicable to the `python` runtime".to_owned(),
-        ));
-        checks.push(Check::ok(
-            "rustc",
-            "not applicable to the `python` runtime".to_owned(),
-        ));
-    } else {
+    if rust {
         let cargo_ok = push_tool_check(&mut checks, "cargo", &["--version"]);
         push_tool_check(&mut checks, "rustc", &["--version"]);
         if !cargo_ok && let Some(check) = rustup_home_check() {
             checks.push(check);
         }
+    } else {
+        // Rust/Cargo is not part of any used variant's execution
+        // contract; missing tools must not read as failures (design
+        // doc §0.3).
+        checks.push(Check::ok(
+            "cargo",
+            "no Rust answer variant in use".to_owned(),
+        ));
+        checks.push(Check::ok(
+            "rustc",
+            "no Rust answer variant in use".to_owned(),
+        ));
     }
     checks.push(Check::ok("browser", browser::detect_browser().to_owned()));
     checks

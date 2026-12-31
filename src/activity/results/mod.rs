@@ -20,7 +20,13 @@ use crate::workspace::ProblemRef;
 
 mod provenance;
 use provenance::TestProvenance;
-pub(crate) use provenance::{TestAttempt, TestStatus, env_identity, submission_test_status};
+#[cfg(all(test, unix))]
+pub(crate) use provenance::env_identity;
+#[cfg(test)]
+pub(crate) use provenance::submission_test_status;
+pub(crate) use provenance::{
+    TestAttempt, TestStatus, env_identity_for, submission_test_status_for,
+};
 
 /// Submission history kept per problem.
 const SUBMIT_CAP: usize = 10;
@@ -68,6 +74,11 @@ pub(crate) struct TestResultFile {
     pub all_pass: bool,
     /// Per-case rows.
     pub cases: Vec<CaseResult>,
+    /// Variant runtime that produced this result
+    /// (`rust`/`python`/`pypy`); empty in pre-variant records
+    /// (design doc §0.5).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub runtime: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) provenance: Option<TestProvenance>,
     /// Write time, unix ms.
@@ -91,6 +102,11 @@ pub(crate) struct SubmitResultEntry {
     /// Language used.
     #[serde(default)]
     pub language: String,
+    /// Variant runtime the submission plan ran under
+    /// (`rust`/`python`/`pypy`); empty in pre-variant records
+    /// (design doc §0.5).
+    #[serde(default)]
+    pub runtime: String,
     /// Submission page URL.
     #[serde(default)]
     pub url: String,
@@ -108,15 +124,51 @@ pub(crate) struct ProblemResults {
     /// Canonical `contest/task` key (also implied by the path).
     #[serde(default)]
     pub problem: String,
-    /// Latest test run.
-    #[serde(default)]
+    /// Latest test run — the legacy single slot kept for reading
+    /// pre-variant files only; writers always use `tests`
+    /// (design doc §0.5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test: Option<TestResultFile>,
+    /// Latest test run per variant runtime (`rust`/`python`/`pypy`),
+    /// each with independent verdict and provenance (design doc §0.5).
+    #[serde(default)]
+    pub tests: BTreeMap<String, TestResultFile>,
     /// Submission history, oldest first (capped).
     #[serde(default)]
     pub submits: Vec<SubmitResultEntry>,
     /// Last write time, unix ms.
     #[serde(default)]
     pub updated_at_ms: u64,
+}
+
+impl ProblemResults {
+    /// The stored test entry for variant `runtime`: the per-runtime
+    /// `tests` map entry, or — only while no `tests` map exists — the
+    /// legacy single `test` slot, which the fingerprint check then
+    /// attributes to the resolved variant (a wrong-runtime record
+    /// fails freshness and reports `Stale`, design doc §0.5).
+    pub(crate) fn test_for(
+        &self,
+        runtime: crate::workspace::runtime::Runtime,
+    ) -> Option<&TestResultFile> {
+        if !self.tests.is_empty() {
+            return self.tests.get(runtime.as_str());
+        }
+        self.test.as_ref()
+    }
+
+    /// The test entry for the problem's currently resolved variant
+    /// (`variant::resolve` default request). When the variant cannot
+    /// be resolved (ambiguous sources, no discoverable root), only a
+    /// legacy single-slot file can still be shown — a `tests` map has
+    /// no attributable entry without a variant.
+    pub(crate) fn selected_test(&self, problem: &ProblemRef) -> Option<&TestResultFile> {
+        match crate::workspace::variant::selected(problem) {
+            Some(runtime) => self.test_for(runtime),
+            None if self.tests.is_empty() => self.test.as_ref(),
+            None => None,
+        }
+    }
 }
 
 /// Reads `results/<contest>/<task>.json`; `None` when missing or
@@ -164,8 +216,13 @@ pub(crate) fn record_test(
                 ..ProblemResults::default()
             });
         let cases = by_key.remove(&key).unwrap_or_default();
-        let env_now = env_identity(project, problem);
-        let Some(provenance) = attempt.finish(&cases, results.test.as_ref(), env_now) else {
+        migrate_legacy(&mut results, project, problem);
+        // Re-resolve the interpreter identity for the variant this
+        // attempt actually ran — a mid-run interpreter/config change
+        // fails closed to `Stale` (#957, design doc §0.1).
+        let env_now = env_identity_for(project, attempt.runtime);
+        let previous = results.test_for(attempt.runtime);
+        let Some(provenance) = attempt.finish(&cases, previous, env_now) else {
             continue;
         };
         let cases = cases
@@ -185,16 +242,46 @@ pub(crate) fn record_test(
                 stderr: case.stderr.clone(),
             })
             .collect();
-        results.test = Some(TestResultFile {
-            all_pass: provenance.complete_pass(),
-            cases,
-            provenance: Some(provenance),
-            updated_at_ms: now_ms(),
-        });
+        let runtime = attempt.runtime.as_str();
+        results.tests.insert(
+            runtime.to_owned(),
+            TestResultFile {
+                all_pass: provenance.complete_pass(),
+                cases,
+                runtime: runtime.to_owned(),
+                provenance: Some(provenance),
+                updated_at_ms: now_ms(),
+            },
+        );
         results.updated_at_ms = now_ms();
         write_results(project, problem.contest(), problem.task(), &results)?;
     }
     Ok(())
+}
+
+/// Moves a legacy single-slot `test` into `tests` under the variant
+/// runtime its stored fingerprint uniquely identifies (design doc
+/// §0.5). Attribution depends only on provenance evidence — never on
+/// the currently resolved variant or execution order — so a v3.5.0
+/// Rust PASS survives a first `test @python` run. Records that match
+/// no variant, match several, or carry no fingerprint stay in the
+/// `test` slot unattributed: preserved on disk, never shown as
+/// another variant's result once `tests` exists.
+fn migrate_legacy(results: &mut ProblemResults, project: &WorkspaceRoot, problem: &ProblemRef) {
+    let Some(legacy) = results.test.as_ref() else {
+        return;
+    };
+    let Some(runtime) = provenance::legacy_runtime(project, problem, legacy) else {
+        return;
+    };
+    // A `tests` entry for the attributed runtime is newer evidence;
+    // the legacy slot stays put rather than overwriting it.
+    if results.tests.contains_key(runtime.as_str()) {
+        return;
+    }
+    if let Some(legacy) = results.test.take() {
+        results.tests.insert(runtime.as_str().to_owned(), legacy);
+    }
 }
 
 /// Appends a finished submission to the problem's results file, under
@@ -223,6 +310,7 @@ pub(crate) fn record_submit(
         exec_ms: report.exec_ms,
         route: report.route.clone(),
         language: report.language.clone(),
+        runtime: report.runtime.as_str().to_owned(),
         url: report.url.clone(),
         elapsed_ms: u64::try_from(report.elapsed.as_millis()).unwrap_or(u64::MAX),
         at_ms: now_ms(),

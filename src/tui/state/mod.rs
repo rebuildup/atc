@@ -20,10 +20,11 @@ mod profile;
 mod save_jobs;
 mod sync;
 mod sync_cache;
+mod variants;
 pub(crate) use detail::{CaseIo, DetailData, preview};
 #[cfg(test)]
 pub(crate) use fixture::{fixture_state, temp_project};
-pub(crate) use overlay::Overlay;
+pub(crate) use overlay::{Overlay, VariantRow};
 pub(crate) use save_jobs::SaveJobs;
 pub(crate) use sync::mtime_ms;
 
@@ -38,6 +39,7 @@ use crate::config::{self, Config};
 use crate::state::{WorkspaceRoot, load_session, load_session_handle};
 use crate::tui::worker::Job;
 use crate::workspace::ProblemRef;
+use crate::workspace::runtime::Runtime;
 
 /// Max slug-less job rows in the active-jobs strip.
 pub(crate) const JOBS_STRIP_CAP: usize = 3;
@@ -136,9 +138,18 @@ pub struct AppState {
     /// Statuses checked during the latest sync for the rail viewport and selection.
     test_statuses: BTreeMap<String, TestStatus>,
     pub confirmation_changed: bool,
-    /// `<contest>/src/<label>.rs` mtimes for save-age display, keyed
-    /// by problem key.
+    /// `<contest>/src/<label>.<ext>` mtimes for save-age display, keyed
+    /// by problem key. The value is the newest variant source save.
     pub src_mtimes: BTreeMap<String, SystemTime>,
+    /// Per-variant source mtimes for the save-triggered test debounce,
+    /// keyed `"contest/task@<runtime>"` — one entry per source file
+    /// (`.rs` → `rust`, `.py` → the resolved Python-family runtime),
+    /// so saving `a.py` tests the Python variant and `a.rs` the Rust
+    /// one (design doc §0.6).
+    pub variant_mtimes: BTreeMap<String, SystemTime>,
+    /// Resolved selected variant per problem key (`variant::resolve`
+    /// default request); absent when ambiguous or source-less.
+    pub variants: BTreeMap<String, Runtime>,
     /// Detail data for the selected problem.
     pub detail: Option<DetailData>,
     /// Inspector vertical scroll offset (display lines).
@@ -163,6 +174,10 @@ pub struct AppState {
     pub doctor_checks: Option<Vec<DoctorRow>>,
     /// Quit requested.
     pub quit: bool,
+    /// Pending editor launch for the selected variant's source;
+    /// the run loop suspends the dashboard, runs the editor, and
+    /// restores (design doc §0.6).
+    pub editor_request: Option<PathBuf>,
     /// Frame counter (spinner animation, toast expiry).
     pub tick: u64,
     /// `.atc/activities/` dir mtime seen at last activity reload.
@@ -176,6 +191,12 @@ pub struct AppState {
     /// Filesystem signature of the joined-problem set seen at last
     /// workspace scan; equal signatures skip re-parsing `problem.json`.
     pub(crate) problems_sig: BTreeMap<PathBuf, SystemTime>,
+    /// `(selections.json, config.json)` mtimes the `variants` map was
+    /// resolved against; either changing re-resolves every problem.
+    variants_sig: Option<(Option<SystemTime>, Option<SystemTime>)>,
+    /// Forces a `variants` re-resolve on the next sync (workspace
+    /// rescan can add/remove source files).
+    pub(crate) variants_dirty: bool,
     /// Last auto-follow candidate `(event_ms, problem key)` already
     /// applied.
     pub(crate) follow_seen: Option<(u64, String)>,
@@ -236,6 +257,8 @@ impl AppState {
             test_statuses: BTreeMap::new(),
             confirmation_changed: false,
             src_mtimes: BTreeMap::new(),
+            variant_mtimes: BTreeMap::new(),
+            variants: BTreeMap::new(),
             detail: None,
             scroll: 0,
             rail_scroll: 0,
@@ -248,12 +271,15 @@ impl AppState {
             pending_jobs: Vec::new(),
             doctor_checks: None,
             quit: false,
+            editor_request: None,
             tick: 0,
             activities_mtime: None,
             last_activity_sweep_ms: 0,
             config_mtime: None,
             results_mtimes: BTreeMap::new(),
             problems_sig: sync::workspace_signature(project),
+            variants_sig: None,
+            variants_dirty: true,
             follow_seen: None,
             detail_sig: None,
             save_jobs: SaveJobs::default(),
@@ -287,6 +313,21 @@ impl AppState {
             .unwrap_or(&TestStatus::Unverified)
     }
 
+    /// Latest test entry for `key`'s problem under its *selected*
+    /// variant (design doc §0.5): the per-runtime `tests` map entry,
+    /// or the legacy single slot for pre-variant files.
+    pub(crate) fn test_result(
+        &self,
+        key: &str,
+    ) -> Option<&crate::activity::results::TestResultFile> {
+        let (contest, task) = key.split_once('/')?;
+        let problem = self
+            .problems
+            .iter()
+            .find(|p| p.info.contest == contest && p.info.task == task)?;
+        self.results.get(key)?.selected_test(problem)
+    }
+
     pub fn test_label(&self, key: &str) -> &str {
         match self.test_status(key) {
             TestStatus::Stale => "STALE",
@@ -294,13 +335,7 @@ impl AppState {
             TestStatus::Partial => "PARTIAL",
             TestStatus::FullWithPartialRerun => "PASS*",
             TestStatus::Full => "PASS",
-            TestStatus::Failed(_)
-                if self
-                    .results
-                    .get(key)
-                    .and_then(|r| r.test.as_ref())
-                    .is_some_and(|t| t.cases.is_empty()) =>
-            {
+            TestStatus::Failed(_) if self.test_result(key).is_some_and(|t| t.cases.is_empty()) => {
                 "UNRUN"
             }
             TestStatus::Failed(code) => code,
@@ -345,10 +380,17 @@ impl AppState {
             .count()
     }
 
-    /// `src/<label>.rs` save time for the rail's age column, by problem key.
+    /// `src/<label>.<ext>` save time for the rail's age column, by problem key.
     #[must_use]
     pub fn src_mtime(&self, key: &str) -> Option<SystemTime> {
         self.src_mtimes.get(key).copied()
+    }
+
+    /// The resolved selected variant of `problem`'s key, when
+    /// [`variant::resolve`] succeeded during the last sync.
+    #[must_use]
+    pub fn variant_of(&self, problem: &ProblemRef) -> Option<Runtime> {
+        self.variants.get(&problem.key()).copied()
     }
 
     /// Moves the selection by `delta` *within the contest-filtered
