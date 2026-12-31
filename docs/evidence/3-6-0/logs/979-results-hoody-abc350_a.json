@@ -1,0 +1,172 @@
+{
+  "problem": "abc350/abc350_a",
+  "tests": {
+    "pypy": {
+      "all_pass": true,
+      "cases": [
+        {
+          "case": 1,
+          "verdict": "PASS",
+          "pass": true,
+          "elapsed_ms": 34,
+          "exit_code": 0,
+          "status": "ok",
+          "cmd": "atc test abc350/abc350_a@pypy --case 1",
+          "input_file": "sample_1.in",
+          "input": "ABC349",
+          "expected": "Yes",
+          "actual": "Yes\n",
+          "stderr": ""
+        },
+        {
+          "case": 2,
+          "verdict": "PASS",
+          "pass": true,
+          "elapsed_ms": 31,
+          "exit_code": 0,
+          "status": "ok",
+          "cmd": "atc test abc350/abc350_a@pypy --case 2",
+          "input_file": "sample_2.in",
+          "input": "ABC350",
+          "expected": "No",
+          "actual": "No\n",
+          "stderr": ""
+        },
+        {
+          "case": 3,
+          "verdict": "PASS",
+          "pass": true,
+          "elapsed_ms": 29,
+          "exit_code": 0,
+          "status": "ok",
+          "cmd": "atc test abc350/abc350_a@pypy --case 3",
+          "input_file": "sample_3.in",
+          "input": "ABC316",
+          "expected": "No",
+          "actual": "No\n",
+          "stderr": ""
+        }
+      ],
+      "runtime": "pypy",
+      "provenance": {
+        "status": "full",
+        "fingerprint": "6cd5dc149314ba15fa57d3005656448dbbe2ff482592cc02c18a643da0e9017e",
+        "full_pass_at_ms": 1798727939542,
+        "started_at_ms": 1798727939465
+      },
+      "updated_at_ms": 1798727939542
+    },
+    "python": {
+      "all_pass": true,
+      "cases": [
+        {
+          "case": 1,
+          "verdict": "PASS",
+          "pass": true,
+          "elapsed_ms": 25,
+          "exit_code": 0,
+          "status": "ok",
+          "cmd": "atc test abc350/abc350_a@python --case 1",
+          "input_file": "sample_1.in",
+          "input": "ABC349",
+          "expected": "Yes",
+          "actual": "Yes\n",
+          "stderr": ""
+        },
+        {
+          "case": 2,
+          "verdict": "PASS",
+          "pass": true,
+          "elapsed_ms": 13,
+          "exit_code": 0,
+          "status": "ok",
+          "cmd": "atc test abc350/abc350_a@python --case 2",
+          "input_file": "sample_2.in",
+          "input": "ABC350",
+          "expected": "No",
+          "actual": "No\n",
+          "stderr": ""
+        },
+        {
+          "case": 3,
+          "verdict": "PASS",
+          "pass": true,
+          "elapsed_ms": 27,
+          "exit_code": 0,
+          "status": "ok",
+          "cmd": "atc test abc350/abc350_a@python --case 3",
+          "input_file": "sample_3.in",
+          "input": "ABC316",
+          "expected": "No",
+          "actual": "No\n",
+          "stderr": ""
+        }
+      ],
+      "runtime": "python",
+      "provenance": {
+        "status": "full",
+        "fingerprint": "2a9cc36d8f3edd262d216469da26fdd85024aebf76161502d6ed1ad1e4ef53f7",
+        "full_pass_at_ms": 1798727869741,
+        "started_at_ms": 1798727869689
+      },
+      "updated_at_ms": 1798727869741
+    },
+    "rust": {
+      "all_pass": true,
+      "cases": [
+        {
+          "case": 1,
+          "verdict": "PASS",
+          "pass": true,
+          "elapsed_ms": 8,
+          "exit_code": 0,
+          "status": "ok",
+          "cmd": "atc test abc350/abc350_a@rust --case 1",
+          "input_file": "sample_1.in",
+          "input": "ABC349",
+          "expected": "Yes",
+          "actual": "Yes\n",
+          "stderr": ""
+        },
+        {
+          "case": 2,
+          "verdict": "PASS",
+          "pass": true,
+          "elapsed_ms": 8,
+          "exit_code": 0,
+          "status": "ok",
+          "cmd": "atc test abc350/abc350_a@rust --case 2",
+          "input_file": "sample_2.in",
+          "input": "ABC350",
+          "expected": "No",
+          "actual": "No\n",
+          "stderr": ""
+        },
+        {
+          "case": 3,
+          "verdict": "PASS",
+          "pass": true,
+          "elapsed_ms": 0,
+          "exit_code": 0,
+          "status": "ok",
+          "cmd": "atc test abc350/abc350_a@rust --case 3",
+          "input_file": "sample_3.in",
+          "input": "ABC316",
+          "expected": "No",
+          "actual": "No\n",
+          "stderr": ""
+        }
+      ],
+      "runtime": "rust",
+      "provenance": {
+        "status": "full",
+        "fingerprint": "861dd71e76b9db7ae45bf06f1f6bda7fc74870a6ed56eb82b04929604dd83c87",
+        "full_pass_at_ms": 1798728049293,
+        "started_at_ms": 1798728017135
+      },
+      "updated_at_ms": 1798728049293
+    }
+  },
+  "submits": [],
+  "updated_at_ms": 1798728049293
+}

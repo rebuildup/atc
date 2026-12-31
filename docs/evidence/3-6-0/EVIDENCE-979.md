@@ -15,8 +15,9 @@
 provenance fingerprint `d08202854fd2…`、python interpreter identity 入り）を保持していた。
 
 1. `atc test`（variant は python のみ）→ legacy スロットが `tests.python` に移行。**fingerprint `d0820285…` は移行前と同一**で `runtime: "python"` が付与。`test` スロットは消滅（`logs/979-results-ws-legacy-abc350_a.json`）。
+   - 注意: この手順では python が最初の test 実行だったため「初回が別 variant」の反例にはならない。真の反例（legacy=python に対し `@rust` を ws 初回 test として実行）は `EVIDENCE-ADDENDUM.md` A（`ws-legacy2`）で実施・PASS。
 2. `atc join abc350_a --language rust` → Python パッケージに `Cargo.toml`/`Cargo.lock`/`rust-toolchain.toml`/`.cargo/config.toml` が **pinned env として追加**され `src/a.rs` が作成（下記 B の是正を兼ねる）。この時点の selection は `rust`。
-3. **`atc test abc350/abc350_a@rust` を python 再試験より先に実行** → rust verdict が記録されても legacy python 判定は `tests.python` に正しく帰属・保全（旧来の「現在の selection で帰属」bug なら rust に化けて失われたケース）。
+3. `atc test abc350/abc350_a@rust` → rust verdict が記録されても legacy python 判定は `tests.python` に正しく帰属・保全。
 4. `atc test abc350/abc350_a@python` → `tests.python` が更新。最終 JSON: `tests = {python: all_pass=true fp=d0820285…, rust: all_pass=true fp=861dd71e…}`、`test` スロットなし。判定履歴の喪失なし。
 
 ## B. #979 join 時言語選択 → 編集・テスト・提出 — PASS
@@ -36,7 +37,7 @@ provenance fingerprint `d08202854fd2…`、python interpreter identity 入り）
 - `e` → **実 nvim が `abc350/src/a.py`（選択済み python variant）を開く**（`logs/979-mac-nvim-a-py.txt`、nvim statusline `abc350/src/a.py python utf-8`）。
 - 実編集 `# edited in nvim via TUI` 挿入 → `:wq` 保存 → ダッシュボード復帰（suspend/resume 動作）。
 - `t` → **python variant 3/3 PASS**（`logs/979-mac-tui-test-pass.txt`、rail `a python PASS ███ 3/3`、inspector は `abc350/src/a.py`）。
-- variant ピッカー（`v`）: rust-only の `abc350_b` で `python — (new — enter fetches)` 行を選択 → **join がキューされ `b.py` 生成 + selection `pypy` 記録**（`logs/979-mac-variant-picker.txt` / `logs/979-mac-picker-joined.txt`。ピッカー行の `(new — enter fetches)` → 実際に fetch される一連の流れを実機確認）。
+- variant ピッカー（`v`）: rust-only の `abc350_b` で行 `[rust(current), python(new — enter fetches), pypy(new — enter fetches)]` を確認し、**`pypy` 行を選択 → join がキューされ `b.py` 生成 + selection `pypy` 記録**（`logs/979-mac-variant-picker.txt` / `979-mac-picker-joined.txt`。ピッカー行の `(new — enter fetches)` → 実際に fetch される一連の流れを実機確認）。
 
 ### B-3 Windows 実機（device-windows、candidate msvc バイナリ）
 
@@ -45,7 +46,7 @@ provenance fingerprint `d08202854fd2…`、python interpreter identity 入り）
 - `atc join abc350_a --language rust` → **Python パッケージへ pinned env（`Cargo.toml`/`Cargo.lock`/`rust-toolchain.toml`/`.cargo/`）が install され `a.rs` 追加**、selection → rust（review 指摘の env 欠落 bug が Windows でも是正済みであることを確認）。
 - `atc test @python` → selection が python に戻り 3/3 PASS。
 - **TUI 実エディター**: `ssh -tt`（ConPTY）+ `$EDITOR=nvim` で `e` → nvim が `a.py` を開き、`# edited in nvim on Windows` を実挿入・`:wq`（`logs/979-win-a-py-edited.txt` でファイル内容を確認）。編集後ダッシュボードは `a python STALE` を表示（`logs/979-win-tui-stale.txt`）→ `t` で再試験 → **`a python PASS ███ 3/3`**（`logs/979-win-tui-pass.txt`）。STALE→PASS の遷移を実機採取。
-- `atc test @rust`: 本機は MSVC リンカ無し・GNU toolchain も `as.exe`（binutils）欠落で dlltool が import library を作れず **CE を正しく報告**（atc の欠陥ではなく環境制約。Rust 実機ビルドは CI Windows lane と macOS/Linux 実機で担保済み）。
+- `atc test @rust`（binutils 未整備の初回環境）: MSVC リンカ無し・GNU toolchain も `as.exe` 欠落で dlltool が import library を作れず **CE を正しく報告**。その後 WinLibs 導入 + gnu toolchain で **3/3 PASS を達成**（`EVIDENCE-ADDENDUM.md` D）。
 
 ## C. v3.5.0 → v3.6.0 操作比較（#979 観点）
 
@@ -53,6 +54,6 @@ v3.5.0 では言語は ws 単位で、variant 追加には collection 作り直�
 
 ## 未実施・制約
 
-- Windows での Rust variant 実ビルド（環境にリンカ/binutils 無し。CE が正しく報告されることは確認済み）
 - 実提出・公式判定（#597 人間受入 NOT_RUN 継続。handoff は Submit 手前まで）
-- TUI からの submit 実行（CLI submit の handoff で同一コード経路を実機確認済み）
+- ブラウザセッション失効に伴う `@pypy`/`@rust` handoff 読戻し・TUI submit は `EVIDENCE-ADDENDUM.md` F で追跡
+- 追加検証（真の反例・PyPy 3 OS・Linux candidate・Windows Rust native・WA→修正→PASS）は `EVIDENCE-ADDENDUM.md` に集約
