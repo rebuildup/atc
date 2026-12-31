@@ -1,0 +1,40 @@
+ atc  verify-361  1 [all ▾]                                                                                                   AUTO  ○ guest
+╭──────────────────────────────────────────────╮╭──────────────────────────────────────────────────────────────────────────────────────────╮
+│ label  test     submit   src   live          ││ abc350_a (abc350/a) abc350/src/a.py  TL 2 sec  ML 1024 MiB  3 cases  -610                │
+│▎ a      python  STALE     --         1m     -││                                                                                          │
+│                                              ││── sample cases ──                                                                        │
+│                                              ││saved tests are stale (source or cases changed)                                           │
+│                                              ││Previous run only - t: retest all                                                         │
+│                                              ││  case 1 (sample_1.in) was PASS   994ms                                                   │
+│                                              ││    stderr captured · enter/space: expand i/o                                             │
+│                                              ││  case 2 (sample_2.in) was PASS   972ms                                                   │
+│
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

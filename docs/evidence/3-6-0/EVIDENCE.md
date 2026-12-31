@@ -5,6 +5,7 @@
 - ホスト: macOS（arm64）。実ネットワーク・実 AtCoder・実ブラウザー（Chrome for Testing、CDP :9333、専用プロファイル `.tmp/verify-350/chrome-profile`）を使用。モックなし。
 - 作業場: `.tmp/verify-360/ws-mixed`（Rust 既定 + Python 混在）、`.tmp/verify-360/ws-pyonly`（Python のみ）、`.tmp/verify-360/ws-rustonly`（Rust のみ）、既存 `.tmp/verify-350f/ws`・`ws-pypy`（v3.5.0 資産の移行確認）
 - 生ログ: `docs/evidence/3-6-0/logs/`、TUI 画面キャプチャ: `docs/evidence/3-6-0/*.txt`、提出フォーム画像: `submit-form-360-python.webp`
+- 監査是正（#978 旧版判定保全 / #979 join 時言語選択の永続化）の追加検証: `EVIDENCE-979.md`（freeze SHA `8d8c757`、Windows/macOS 実エディター証跡を含む）
 
 ## A. 旧版（v3.5.0）作業場のレガシー結果移行 + リグレッション
 

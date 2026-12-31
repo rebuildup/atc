@@ -1,0 +1,40 @@
+     1   import･sys↲
+       1 ↲
+       2 ↲
+       3 def･main()･->･None:↲
+       4 ････s･=･sys.stdin.readline().strip()↲
+       5 ････n･=･int(s[3:])↲
+       6 ････print("Yes"･if･1･<=･n･<=･349･and･n･!=･316･else･"No")↲
+       7 ↲
+       8 ↲
+       9 if･__name__･==･"__main__":↲
+      10 ････main()↲
+~
+~
+~
+~
+~
+~
+~
+~
+~
+~
+~
+~
+~
+~
+~
+~
+~
+~
+~
+~
+~
+~
+~
+~
+~
+~
+~
+ Normal   release-3-6-0  -  abc350/src/a.py                                     󰌠 python utf-8[unix] 186B  1|11│ 1|10
+E1568: Terminal did not respond to DSR request for 'background' color. Startup may be slower. :help 'ttyfast'

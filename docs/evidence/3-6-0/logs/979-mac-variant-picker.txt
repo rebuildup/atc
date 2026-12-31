@@ -1,0 +1,40 @@
+ atc  ws-join  2 [all ▾]                                                                            PIN  ● rebuild 1046
+╭─────────────────────────────────────────╮╭───────────────────────────────────────────────────────────────────────────╮
+│ label  test     submit   src   live     ││ abc350_b (abc350/b) abc350/src/b.rs  TL 2 sec  ML 1024 MiB  3 cases  -476 │
+│  a      python  PASS  ███ 3/3   --      ││                                                                           │
+│▎ b      rust  UNRUN     --         9s   ││── sample cases ──                                                         │
+│                                         ││  case 1 (sample_1.in)  unrun                                              │
+│                                         ││    input: 30 6                                                            │
+│                                         ││        2 9 18 27 18 9                                                     │
+│                                         ││    expected: 28                                                           │
+│                                         ││  case 2 (sample_2.in)  unrun                                              │
+│                                         ││    input: 1 7                                                             │
+│                                         ││        1 1 1 1 1 1 1                                                      │
+│                                         ││    expected: 0                                                            │
+│                                         ││  case 3 (sample_3.in)  unrun                                              │
+│                           ╭ variant ─────────────────────────────────────────────────────╮                           │
+│                           │abc350/abc350_b                                               │                           │
+│                           │▎  rust    Rust     b.rs       UNRUN  (current)               │                           │
+│                           │   python  CPython  b.py       —  (new — enter fetches)       │                           │
+│                           │   pypy    PyPy     b.py       —  (new — enter fetches)       │                           │
+│                           │                                                              │                           │
+│                           │                                                              │                           │
+│                           │                                                              │                           │
+│                           │                                                              │                           │
+│                           │                                                              │                           │
+│                           │           ↑↓ move · enter select/fetch · esc close           │                           │
+│                           ╰──────────────────────────────────────────────────────────────╯                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+╰─────────────────────────────────────────╯╰─────────────────────────── test abc350/abc350_b failed: /Users/rebui/wo ──╯
+[↑↓] move  [Enter] select  [Esc] close
