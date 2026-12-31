@@ -128,11 +128,17 @@ pub(super) fn millis(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
+type StartedTarget<'a> = &'a dyn Fn(&ProblemRef, &[cases::CasePair], Option<String>);
+
 pub(super) struct Progress<'a> {
     pub started: Instant,
     pub phase: &'a (dyn Fn(&str) + Sync),
     pub note: &'a dyn Fn(&str),
-    pub started_target: &'a dyn Fn(&ProblemRef, &[cases::CasePair]),
+    /// `env` is the launch identity of the interpreter this target's
+    /// cases will actually run under (`None` for Rust and for an
+    /// unresolvable Python interpreter) — provenance must bind the
+    /// executed environment, never a later re-resolution (#963).
+    pub started_target: StartedTarget<'a>,
     pub original_timeout: Duration,
     pub finished_target: &'a dyn Fn(&[CaseReport]),
 }
@@ -175,9 +181,27 @@ pub(super) fn execute(
     let first_verdict = OnceLock::new();
 
     for (problem, cases) in case_sets {
-        (progress.started_target)(&problem, &cases);
         let python = crate::workspace::package_family(&problem.package)
             == Some(crate::workspace::runtime::Family::Python);
+        // Resolve the interpreter before the attempt begins so the
+        // recorded provenance binds the identity of the interpreter
+        // the cases will actually launch, not a config re-read at
+        // finish time. The resolved instance is shared by every
+        // Python target in this run: a mid-run runtime/python.toml/
+        // PATH change is never silently applied to later targets —
+        // it only makes the finished attempt diverge from a fresh
+        // resolution, which records Stale (#963).
+        if python && interpreter.is_none() {
+            interpreter = crate::workspace::python::resolve(root, ws_runtime).ok();
+        }
+        let launch_env = if python {
+            interpreter
+                .as_ref()
+                .and_then(|interp| interp.launch_identity(ws_runtime))
+        } else {
+            None
+        };
+        (progress.started_target)(&problem, &cases, launch_env);
         phase(&format!(
             "{} {}",
             if python { "checking" } else { "building" },
@@ -390,53 +414,4 @@ fn normalize(text: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn run(timed_out: bool, code: Option<i32>) -> CaseRun {
-        CaseRun {
-            timed_out,
-            exit_code: code,
-            input_digest: ring::digest::digest(&ring::digest::SHA256, b""),
-            input: String::new(),
-            stdout: String::new(),
-            stderr: String::new(),
-            elapsed: Duration::from_millis(1),
-            timing: CaseTiming::default(),
-        }
-    }
-
-    #[test]
-    fn verdict_matrix() {
-        assert_eq!(
-            verdict_of(&run(false, Some(0)), "1\n", "1\n"),
-            Verdict::Pass
-        );
-        assert_eq!(verdict_of(&run(false, Some(0)), "1\n", "2\n"), Verdict::Wa);
-        assert_eq!(verdict_of(&run(false, Some(1)), "1\n", "1\n"), Verdict::Re);
-        assert_eq!(verdict_of(&run(true, None), "1\n", "1\n"), Verdict::Tle);
-    }
-
-    /// The judge ignores per-line trailing whitespace, a missing
-    /// final newline, and CRLF — local verdicts must match.
-    #[test]
-    fn verdict_ignores_trailing_whitespace_like_the_judge() {
-        assert_eq!(
-            verdict_of(&run(false, Some(0)), "1 2\n3\n", "1 2\n3"),
-            Verdict::Pass
-        );
-        assert_eq!(
-            verdict_of(&run(false, Some(0)), "1\n3\n", "1 \t\n3\r\n"),
-            Verdict::Pass
-        );
-        // Interior whitespace and content still count.
-        assert_eq!(
-            verdict_of(&run(false, Some(0)), "1 2\n", "1  2\n"),
-            Verdict::Wa
-        );
-        assert_eq!(
-            verdict_of(&run(false, Some(0)), "1\n\n3\n", "1\n3\n"),
-            Verdict::Wa
-        );
-    }
-}
+mod tests;

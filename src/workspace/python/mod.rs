@@ -81,6 +81,24 @@ impl Interpreter {
             self.pypy_version.as_deref().unwrap_or("-"),
         )
     }
+
+    /// Provenance identity of *this* interpreter instance: the
+    /// on-disk identity of the resolved executable (path, mtime,
+    /// size) plus the probed implementation/version. Binding the
+    /// file identity means a same-path replacement — even one that
+    /// reports the same implementation and version — produces a
+    /// different identity, so results recorded under the old file
+    /// go stale instead of passing under an unverified environment
+    /// (#963). `None` when the executable's metadata cannot be read:
+    /// an unknown environment is never recorded as a known one.
+    #[must_use]
+    pub fn launch_identity(&self, runtime: Runtime) -> Option<String> {
+        Some(format!(
+            "{}|{}",
+            disk_identity(&self.program)?,
+            self.fingerprint(runtime)
+        ))
+    }
 }
 
 /// Official reference for `runtime`: display label, expected Python
@@ -346,6 +364,21 @@ type FingerprintCache = HashMap<(PathBuf, String, String), String>;
 
 static FINGERPRINTS: Mutex<Option<FingerprintCache>> = Mutex::new(None);
 
+/// On-disk identity of `program`: resolved path, modification time,
+/// and length. `None` when metadata cannot be read — the caller
+/// treats that as "environment unknown", never as a cache hit or a
+/// recorded identity.
+fn disk_identity(program: &Path) -> Option<String> {
+    let meta = fs::metadata(program).ok()?;
+    let modified = meta
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
+    Some(format!("{}|{modified}|{}", program.display(), meta.len()))
+}
+
 /// Cheap on-disk identity of the executable `resolve` would pick:
 /// resolved path plus mtime and length. `None` when no candidate
 /// resolves or metadata cannot be read — the caller treats that as
@@ -355,14 +388,7 @@ fn resolution_identity(root: &WorkspaceRoot, runtime: Runtime) -> Option<String>
         let Some(program) = resolve_spec(root, &spec) else {
             continue;
         };
-        let meta = fs::metadata(&program).ok()?;
-        let modified = meta
-            .modified()
-            .ok()?
-            .duration_since(std::time::UNIX_EPOCH)
-            .ok()?
-            .as_nanos();
-        return Some(format!("{}|{modified}|{}", program.display(), meta.len()));
+        return disk_identity(&program);
     }
     None
 }
@@ -382,9 +408,13 @@ pub fn fingerprint(root: &WorkspaceRoot, runtime: Runtime) -> Option<String> {
     {
         return Some(hit.clone());
     }
+    // The recorded identity binds the launch instance's on-disk
+    // identity (path+mtime+size), not just the probed version, so a
+    // same-path interpreter replacement invalidates prior results
+    // (#963).
     let identity = resolve(root, runtime)
         .ok()
-        .map(|interp| interp.fingerprint(runtime));
+        .and_then(|interp| interp.launch_identity(runtime));
     if let Some(identity) = &identity {
         FINGERPRINTS
             .lock()
@@ -394,3 +424,6 @@ pub fn fingerprint(root: &WorkspaceRoot, runtime: Runtime) -> Option<String> {
     }
     identity
 }
+
+#[cfg(all(test, unix))]
+mod tests;
