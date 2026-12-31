@@ -28,13 +28,15 @@
 //! they are on; anything that cannot be matched confidently is
 //! `unknown`, never guessed.
 
+use std::collections::BTreeMap;
 use std::fs;
 
 use serde_json::{Value, json};
 
-use crate::activity::results::ProblemResults;
+use crate::activity::results::{ProblemResults, TestStatus};
 use crate::activity::{activity_live, now_ms, read_activities};
 use crate::state::WorkspaceRoot;
+use crate::workspace::ProblemRef;
 
 /// Newest activity records included in one response.
 const MAX_ACTIVITIES: usize = 32;
@@ -79,7 +81,21 @@ pub(crate) fn project_state(project: &WorkspaceRoot) -> Value {
         .map(|record| project_activity(record, now))
         .collect();
 
-    let (results, problems_dropped) = project_results(project);
+    // Problem identity map for test-status recomputation: the same
+    // `status()` the CLI/TUI use, so a stored PASS that went stale
+    // (source/case/interpreter change) is never projected as current
+    // (#957). Built once per request; an unscoped workspace yields an
+    // empty map and every test reports `unverified`.
+    let problems: BTreeMap<String, ProblemRef> = crate::workspace::scope::scope_here(project)
+        .and_then(|scope| crate::workspace::scope::select_problems(&scope, None))
+        .map(|problems| {
+            problems
+                .into_iter()
+                .map(|problem| (problem.key(), problem))
+                .collect()
+        })
+        .unwrap_or_default();
+    let (results, problems_dropped) = project_results(project, &problems);
     json!({
         "version": 1,
         "project": {
@@ -145,7 +161,10 @@ fn account_handle(project: &WorkspaceRoot) -> Value {
 /// Reads every `results/<contest>/<task>.json`, projects each into
 /// the whitelist schema, and returns the newest `MAX_PROBLEMS` plus
 /// the number dropped by the cap.
-fn project_results(project: &WorkspaceRoot) -> (Vec<Value>, usize) {
+fn project_results(
+    project: &WorkspaceRoot,
+    problems: &BTreeMap<String, ProblemRef>,
+) -> (Vec<Value>, usize) {
     let Ok(contests) = fs::read_dir(project.results_dir()) else {
         return (Vec::new(), 0);
     };
@@ -199,9 +218,15 @@ fn project_results(project: &WorkspaceRoot) -> (Vec<Value>, usize) {
             if !id_token(&task_id) {
                 continue;
             }
-            if let Some(entry) =
-                project_result_file(&contest_id, &task_id, &path, &mut budget, &mut skipped)
-            {
+            if let Some(entry) = project_result_file(
+                project,
+                problems,
+                &contest_id,
+                &task_id,
+                &path,
+                &mut budget,
+                &mut skipped,
+            ) {
                 out.push(entry);
             }
         }
@@ -218,6 +243,8 @@ fn project_results(project: &WorkspaceRoot) -> (Vec<Value>, usize) {
 /// budget and starve later valid results; a file that is admitted
 /// but fails to decode still consumed I/O and stays charged.
 fn project_result_file(
+    project: &WorkspaceRoot,
+    problems: &BTreeMap<String, ProblemRef>,
     contest_id: &str,
     task_id: &str,
     path: &std::path::Path,
@@ -240,7 +267,7 @@ fn project_result_file(
     };
     Some((
         results.updated_at_ms,
-        project_problem(contest_id, task_id, &results),
+        project_problem(project, problems, contest_id, task_id, &results),
     ))
 }
 
@@ -257,10 +284,27 @@ fn read_state_file(path: &std::path::Path) -> Option<String> {
 /// Whitelist projection of one `ProblemResults` file. Stdout,
 /// expected/actual data, reproduction commands, and raw route text
 /// stay server-side.
-fn project_problem(contest: &str, task: &str, results: &ProblemResults) -> Value {
+fn project_problem(
+    project: &WorkspaceRoot,
+    problems: &BTreeMap<String, ProblemRef>,
+    contest: &str,
+    task: &str,
+    results: &ProblemResults,
+) -> Value {
     let test = results.test.as_ref().map(|t| {
+        // Recompute freshness with the same contract the CLI/TUI
+        // apply: `all_pass` alone is a stored claim, `status` is the
+        // current verdict — `stale`/`unverified` must never read as
+        // a live PASS (#957). `status()` re-reads the small source
+        // and case files only when a provenance fingerprint exists.
+        let status = problems
+            .get(&format!("{contest}/{task}"))
+            .map_or(TestStatus::Unverified, |problem| {
+                t.status(project, problem, None)
+            });
         json!({
             "all_pass": t.all_pass,
+            "status": test_status_token(&status),
             "updated_at_ms": t.updated_at_ms,
             "cases": t.cases.iter().take(MAX_CASES).map(|c| json!({
                 "case": c.case,
@@ -304,173 +348,12 @@ fn project_problem(contest: &str, task: &str, results: &ProblemResults) -> Value
     })
 }
 
-// --- validators / classifiers -------------------------------------------
-//
-// Everything below converts stored free text into typed, bounded
-// values. Anything unrecognized degrades to a safe constant — never
-// to the raw string.
+mod tokens;
 
-/// `contest`/`task` path-safe id token.
-fn id_token(s: &str) -> bool {
-    !s.is_empty()
-        && s.len() <= 64
-        && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-}
-
-/// `contest/task` problem key, or `None` when either side is not a
-/// safe id (prevents path-ish or oversized keys reaching consumers).
-fn problem_key_opt(key: Option<&str>) -> Value {
-    let Some(key) = key else {
-        return Value::Null;
-    };
-    let Some((contest, task)) = key.split_once('/') else {
-        return Value::Null;
-    };
-    if id_token(contest) && id_token(task) {
-        Value::String(format!("{contest}/{task}"))
-    } else {
-        Value::Null
-    }
-}
-
-/// Activity kind restricted to the known command set.
-fn kind_token(kind: &str) -> &'static str {
-    match kind {
-        "test" => "test",
-        "submit" => "submit",
-        "join" => "join",
-        "get" => "get",
-        "login" => "login",
-        "doctor" => "doctor",
-        _ => "unknown",
-    }
-}
-
-/// Job origin restricted to known sources.
-fn source_token(source: &str) -> &'static str {
-    match source {
-        "cli" => "cli",
-        "tui" => "tui",
-        _ => "unknown",
-    }
-}
-
-/// Coarse progress stage derived from the free-text phase. The raw
-/// phase is never emitted; consumers get this enum plus `progress`.
-fn stage_of(phase: &str) -> &'static str {
-    let p = phase.to_ascii_lowercase();
-    if p.contains("building") {
-        "building"
-    } else if p.contains("running cases") {
-        "running_cases"
-    } else if p.contains("waiting for turnstile") || p.contains("waiting for sign-in") {
-        "waiting_auth"
-    } else if p.contains("judging")
-        || p.contains("checking judge")
-        || p.contains("submission status")
-    {
-        "judging"
-    } else if p.contains("locating submission")
-        || p.contains("posting submission")
-        || p.contains("fetching submissions")
-    {
-        "submitting"
-    } else if p.contains("fetching") {
-        "fetching"
-    } else if p.contains("preparing") || p.contains("skipping") {
-        "preparing"
-    } else if p == "starting" {
-        "starting"
-    } else {
-        "working"
-    }
-}
-
-/// Structured progress for `running cases N/M` phases.
-fn progress_of(phase: &str) -> Value {
-    let p = phase.to_ascii_lowercase();
-    if let Some(rest) = p.strip_prefix("running cases ")
-        && let Some((done, total)) = rest.split_once('/')
-        && let (Ok(done), Ok(total)) = (done.trim().parse::<u64>(), total.trim().parse::<u64>())
-        && total > 0
-    {
-        return json!({ "done": done, "total": total });
-    }
-    Value::Null
-}
-
-/// Submission route collapsed to an enum — the raw description is
-/// free text and stays server-side.
-fn route_kind(route: Option<&str>) -> Value {
-    match route {
-        None => Value::Null,
-        Some(r) if r.contains("Turnstile") => Value::String("extension_turnstile".to_owned()),
-        Some(r) if r.contains("direct POST") => Value::String("direct_post".to_owned()),
-        Some(_) => Value::String("other".to_owned()),
-    }
-}
-
-/// Language display name restricted to the charset real `AtCoder`
-/// names use (`C++ (GCC 12.2)`, `Python (PyPy 3.10-v7.3.15)`,
-/// `F# (GHC 9.4.7)`): ASCII letters/digits plus `space()+-.#,`.
-/// Underscores and everything else are rejected — hostile strings
-/// degrade to `null` rather than passing through `bounded_text`.
-fn language_token(name: &str) -> Value {
-    let ok = !name.is_empty()
-        && name.chars().count() <= 48
-        && name.chars().all(|c| {
-            c.is_ascii_alphanumeric() || matches!(c, ' ' | '(' | ')' | '+' | '-' | '.' | ',' | '#')
-        });
-    if ok {
-        Value::String(name.to_owned())
-    } else {
-        Value::Null
-    }
-}
-
-/// Verdict token restricted to judge-style labels (`AC`, `WJ`,
-/// `12/25`, …); anything else becomes `UNKNOWN`.
-fn verdict_token(verdict: &str) -> String {
-    let ok = !verdict.is_empty()
-        && verdict.len() <= 16
-        && verdict
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'|' || b == b'/');
-    if ok {
-        verdict.to_owned()
-    } else {
-        "UNKNOWN".to_owned()
-    }
-}
-
-/// Submission id restricted to digits.
-fn submission_id_opt(id: Option<&str>) -> Option<String> {
-    let id = id?;
-    if !id.is_empty() && id.len() <= 20 && id.bytes().all(|b| b.is_ascii_digit()) {
-        Some(id.to_owned())
-    } else {
-        None
-    }
-}
-
-/// `AtCoder` submission-page URL or `null` — anything else is dropped.
-fn atcoder_url(url: &str) -> Value {
-    if url.len() <= 200 && url.starts_with("https://atcoder.jp/") {
-        Value::String(url.to_owned())
-    } else {
-        Value::Null
-    }
-}
-
-/// Truncate to `max_chars` chars and strip control characters —
-/// applied to the few bounded display strings that remain.
-fn bounded_text(text: &str, max_chars: usize) -> String {
-    text.chars()
-        .filter(|c| !c.is_control())
-        .take(max_chars)
-        .collect()
-}
+use tokens::{
+    atcoder_url, bounded_text, id_token, kind_token, language_token, problem_key_opt, progress_of,
+    route_kind, source_token, stage_of, submission_id_opt, test_status_token, verdict_token,
+};
 
 #[cfg(test)]
 mod tests;

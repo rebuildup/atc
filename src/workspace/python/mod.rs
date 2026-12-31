@@ -26,12 +26,13 @@ use crate::workspace::runtime::Runtime;
 use self::probe::eval;
 
 /// Official judge reference versions from the `AtCoder` language list
-/// (design doc §0.3): `CPython` 3.13.7 and `PyPy` 3.11-v7.3.20. A
-/// local mismatch is reported, never a reason to refuse Python 3
-/// practice.
-const OFFICIAL: &[(&str, &str, &str)] = &[
-    ("python", "CPython 3.13.7", "3.13.7"),
-    ("pypy", "PyPy 3.11-v7.3.20", "3.11"),
+/// (design doc §0.3): `CPython` 3.13.7 and `PyPy` 3.11-v7.3.20 — the
+/// `PyPy` label pins *both* the Python compatibility version and the
+/// `PyPy` implementation release. A local mismatch is reported, never
+/// a reason to refuse Python 3 practice.
+const OFFICIAL: &[(&str, &str, &str, &str)] = &[
+    ("python", "CPython 3.13.7", "3.13.7", ""),
+    ("pypy", "PyPy 3.11-v7.3.20", "3.11", "7.3.20"),
 ];
 
 /// A verified interpreter: resolved executable plus the measured
@@ -44,6 +45,10 @@ pub struct Interpreter {
     pub implementation: String,
     /// `major.minor.patch` measured by the probe.
     pub version: String,
+    /// `sys.pypy_version_info` (`major.minor.patch`) on `PyPy`;
+    /// `None` on `CPython` or when the attribute is unreadable — the
+    /// official `PyPy` match is never claimed without it (#957).
+    pub pypy_version: Option<String>,
     /// The spec that resolved (`interpreter` config value or a
     /// default candidate name).
     pub spec: String,
@@ -68,36 +73,55 @@ impl Interpreter {
     #[must_use]
     pub fn fingerprint(&self, runtime: Runtime) -> String {
         format!(
-            "{}|{}|{}|{}|-X int_max_str_digits=0",
+            "{}|{}|{}|{}|{}|-X int_max_str_digits=0",
             runtime.as_str(),
             self.program.display(),
             self.implementation,
-            self.version
+            self.version,
+            self.pypy_version.as_deref().unwrap_or("-"),
         )
     }
 }
 
-/// Official reference label and expected Python version for `runtime`.
+/// Official reference for `runtime`: display label, expected Python
+/// compatibility version, and expected `PyPy` implementation version
+/// (`""` for `CPython`, which has no separate implementation line).
 #[must_use]
-pub fn official_reference(runtime: Runtime) -> (&'static str, &'static str) {
+pub fn official_reference(runtime: Runtime) -> (&'static str, &'static str, &'static str) {
     OFFICIAL
         .iter()
-        .find(|(name, _, _)| *name == runtime.as_str())
-        .map_or(("unknown", ""), |(_, label, version)| (*label, *version))
+        .find(|(name, _, _, _)| *name == runtime.as_str())
+        .map_or(("unknown", "", ""), |(_, label, version, pypy)| {
+            (*label, *version, *pypy)
+        })
 }
 
-/// `true` when the measured version matches the official reference:
-/// exact for `CPython`, `major.minor` prefix for `PyPy` (whose
-/// official label also pins the `PyPy` release, which the
-/// Python-level probe cannot see).
+/// `true` when the measured interpreter matches the official
+/// reference on *both* axes (design doc §0.3, #957): the Python
+/// compatibility version — exact for `CPython`, `major.minor` prefix
+/// for `PyPy` — and, for `PyPy`, the `PyPy` implementation release.
+/// An unreadable implementation version never counts as a match.
 #[must_use]
-pub fn matches_official(runtime: Runtime, version: &str) -> bool {
-    let (_, expected) = official_reference(runtime);
-    if runtime == Runtime::Pypy {
-        version.split('.').take(2).collect::<Vec<_>>().join(".") == expected
+pub fn matches_official(runtime: Runtime, interpreter: &Interpreter) -> bool {
+    let (_, python_expected, pypy_expected) = official_reference(runtime);
+    let python_matches = if runtime == Runtime::Pypy {
+        interpreter
+            .version
+            .split('.')
+            .take(2)
+            .collect::<Vec<_>>()
+            .join(".")
+            == python_expected
     } else {
-        version == expected
+        interpreter.version == python_expected
+    };
+    if !python_matches {
+        return false;
     }
+    if pypy_expected.is_empty() {
+        return true;
+    }
+    interpreter.pypy_version.as_deref() == Some(pypy_expected)
 }
 
 /// Reads `.atc/python.toml`'s optional `interpreter` value. Missing
@@ -188,7 +212,9 @@ fn executable(path: &Path) -> Option<PathBuf> {
 
 const PROBE_CODE: &str = "import sys\n\
      print(sys.implementation.name)\n\
-     print('%d.%d.%d' % sys.version_info[:3])";
+     print('%d.%d.%d' % sys.version_info[:3])\n\
+     v = getattr(sys, 'pypy_version_info', None)\n\
+     print('%d.%d.%d' % tuple(v[:3]) if v else '')";
 
 /// Resolves and verifies the workspace interpreter for `runtime`
 /// (design doc §0.3). The first resolvable candidate is probed;
@@ -256,6 +282,11 @@ fn verify(
     let mut lines = probe.stdout.lines();
     let implementation = lines.next().unwrap_or_default().trim().to_owned();
     let version = lines.next().unwrap_or_default().trim().to_owned();
+    let pypy_version = lines
+        .next()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned);
     let major = version.split('.').next().unwrap_or_default();
     if major != "3" {
         return Err(AppError::env(format!(
@@ -273,6 +304,7 @@ fn verify(
         program,
         implementation,
         version,
+        pypy_version,
         spec: spec.to_owned(),
     })
 }
@@ -305,18 +337,43 @@ pub fn syntax_check(
 
 /// Process-lifetime cache of verified interpreter fingerprints so
 /// repeated provenance/status checks do not re-probe the interpreter.
-/// Only successful resolutions are cached; failures recompute.
+/// Only successful resolutions are cached; failures recompute. The
+/// key binds the resolved executable's path, mtime, and size, so a
+/// replaced/updated interpreter or a changed `PATH`/config
+/// resolution invalidates the entry instead of serving a stale
+/// fingerprint (#957).
 type FingerprintCache = HashMap<(PathBuf, String, String), String>;
 
 static FINGERPRINTS: Mutex<Option<FingerprintCache>> = Mutex::new(None);
+
+/// Cheap on-disk identity of the executable `resolve` would pick:
+/// resolved path plus mtime and length. `None` when no candidate
+/// resolves or metadata cannot be read — the caller treats that as
+/// "environment unknown", never as a cache hit.
+fn resolution_identity(root: &WorkspaceRoot, runtime: Runtime) -> Option<String> {
+    for spec in candidates(root, runtime).ok()? {
+        let Some(program) = resolve_spec(root, &spec) else {
+            continue;
+        };
+        let meta = fs::metadata(&program).ok()?;
+        let modified = meta
+            .modified()
+            .ok()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_nanos();
+        return Some(format!("{}|{modified}|{}", program.display(), meta.len()));
+    }
+    None
+}
 
 /// The provenance environment identity for `runtime` at `root`, or
 /// `None` when the interpreter cannot be resolved (which makes any
 /// recorded Python result stale rather than silently trusted).
 #[must_use]
 pub fn fingerprint(root: &WorkspaceRoot, runtime: Runtime) -> Option<String> {
-    let spec = configured(root).ok().flatten().unwrap_or_default();
-    let key = (root.root.clone(), runtime.as_str().to_owned(), spec);
+    let disk = resolution_identity(root, runtime)?;
+    let key = (root.root.clone(), runtime.as_str().to_owned(), disk);
     if let Some(hit) = FINGERPRINTS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
