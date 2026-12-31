@@ -55,5 +55,5 @@ v3.5.0 では言語は ws 単位で、variant 追加には collection 作り直�
 ## 未実施・制約
 
 - 実提出・公式判定（#597 人間受入 NOT_RUN 継続。handoff は Submit 手前まで）
-- ブラウザセッション失効に伴う `@pypy`/`@rust` handoff 読戻し・TUI submit は `EVIDENCE-ADDENDUM.md` F で追跡
+- `@pypy`/`@rust` handoff 読戻し・TUI submit は `EVIDENCE-ADDENDUM.md` F で完了（全て Submit 未押下）
 - 追加検証（真の反例・PyPy 3 OS・Linux candidate・Windows Rust native・WA→修正→PASS）は `EVIDENCE-ADDENDUM.md` に集約

@@ -1,0 +1,40 @@
+ atc  ws-legacy2  1 [all ▾]                                                                        AUTO  ● rebuild 1046
+╭─────────────────────────────────────────╮╭───────────────────────────────────────────────────────────────────────────╮
+│ label  test     submit   src   live     ││ abc350_a (abc350/a) abc350/src/a.rs  TL 2 sec  ML 1024 MiB  3 cases  -610 │
+│▎ a      rust  PASS  ███ 3/3   --        ││                                                                           │
+│                                         ││── sample cases ──                                                         │
+│                                         ││  case 1 (sample_1.in)  PASS    405ms                                      │
+│                                         ││    enter/space: expand i/o                                                │
+│                                         ││  case 2 (sample_2.in)  PASS    400ms                                      │
+│                                         ││    enter/space: expand i/o                                                │
+│                                         ││  case 3 (sample_3.in)  PASS    396ms                                      │
+│                                         ││    enter/space: expand i/o                                                │
+│                                         ││                                                                           │
+│                   ╭ submit ──────────────────────────────────────────────────────────────────────╮                   │
+│                   │not sent — prepared in browser: abc350/abc350_a as Rust (rustc 1.89.0)        │                   │
+│                   │the official form was filled and verified; complete the browser               │                   │
+│                   │authentication, verify the selection and source, then click Submit yourself   │                   │
+│                   │                                                                              │                   │
+│                   │                                                                              │                   │
+│                   │                                                                              │                   │
+│                   │                                                                              │                   │
+│                   │                                                                              │                   │
+│                   │                                                                              │                   │
+│                   │                                                                              │                   │
+│                   │                                                                              │                   │
+│                   │                                                                              │                   │
+│                   │                      o: open official page · Esc: close                      │                   │
+│                   ╰──────────────────────────────────────────────────────────────────────────────╯                   │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+╰─────────────────────────────────────────╯╰───────────────────────────────────────────────────────────────────────────╯
+[Esc] close

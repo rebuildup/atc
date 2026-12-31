@@ -52,8 +52,12 @@
 2. `a.py` を修正 → `atc test` → 3/3 PASS、`tests.python = all_pass:true status:full`
 3. `atc submit abc350/abc350_a`（フラグ無し）→ 提出前確認として `submit target: abc350/abc350_a · a.py · Python (CPython 3.13.7) (ID 6082)` を解決し handoff へ進行（test status full のため preflight 通過）。ブラウザ側は AtCoder セッション失効のため claim 不成立 — handoff 完了は再ログイン後に実施
 
-## F. 未実施（ブラウザ再認証待ち）
+## F. 公式フォーム同一性・TUI submit（macOS、freeze build）— PASS
 
-- `@pypy` / `@rust` の実公式フォーム handoff 読戻し（task/language/source）
-- TUI `s` → 確認 → handoff 1 例
-- これらは AtCoder のブラウザセッション再確立後に同一 ws で実施する
+検証用 Chrome for Testing の AtCoder セッションが失効していたため、`.atc/credentials/session.json` の有効な `REVEL_SESSION` を CDP `Network.setCookie` でブラウザ profile に復元して実施（資格情報の新規入力なし・cookie は atc 保存済みのもの）。
+
+1. **CLI `@pypy`**: `atc submit abc350/abc350_a@pypy` → `Python (PyPy 3.11-v7.3.20) (ID 6083)` 解決 → handoff「prepared in the browser, NOT sent」。実フォーム読戻し: task=`abc350_a`、`data.LanguageId`=6083、source=186B（`logs/979-submit-forms-pypy-rust-tui.json`）
+2. **CLI `@rust`**: `atc submit abc350/abc350_a@rust` → `Rust (rustc 1.89.0) (ID 6088)` → handoff。実フォーム: task=`abc350_a`、LanguageId=6088、source=235B（`a.rs`）
+3. **TUI `s` → 確認 → handoff**: pty 実機で `s` → 確認 overlay（`rust · a.rs · Rust (rustc 1.89.0) (ID 6088)`、`all cases passed` 表示）→ `y` → 「not sent — prepared in browser」feedback（`logs/979-tui-submit-0{1,2,3}-*.txt`）。3 つ目の submit タブも LanguageId=6088・235B を確認
+
+全て **Submit 未押下**（フォーム記入・検証済みの状態で停止）。

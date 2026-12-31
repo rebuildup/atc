@@ -1,0 +1,40 @@
+ atc  ws-legacy2  1 [all ▾]                                                                        AUTO  ● rebuild 1046
+╭─────────────────────────────────────────╮╭───────────────────────────────────────────────────────────────────────────╮
+│ label  test     submit   src   live     ││ abc350_a (abc350/a) abc350/src/a.rs  TL 2 sec  ML 1024 MiB  3 cases  -610 │
+│▎ a      rust  PASS  ███ 3/3   --        ││                                                                           │
+│                                         ││── sample cases ──                                                         │
+│                                         ││  case 1 (sample_1.in)  PASS    405ms                                      │
+│                                         ││    enter/space: expand i/o                                                │
+│                                         ││  case 2 (sample_2.in)  PASS    400ms                                      │
+│                                         ││    enter/space: expand i/o                                                │
+│                                         ││  case 3 (sample_3.in)  PASS    396ms                                      │
+│                                         ││    enter/space: expand i/o                                                │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                     ╭ submit ──────────────────────────────────────────────────────────────────╮                     │
+│                     │abc350/abc350_a                                                           │                     │
+│                     │rust · /Users/rebui/work/atc/.tmp/verify-361/ws-legacy2/abc350/src/a.rs   │                     │
+│                     │Rust (rustc 1.89.0) (ID 6088)                                             │                     │
+│                     │Local compiler parity with AtCoder is unverified                          │                     │
+│                     │official form requires browser auth: the browser form is prepared and     │                     │
+│                     │verified, but you submit it yourself — nothing is sent by atc             │                     │
+│                     │all cases passed for this source and case set                             │                     │
+│                     │Previous run: 3/3 passed                                                  │                     │
+│                     │                                                                          │                     │
+│                     │                                                                          │                     │
+│                     │                                                                          │                     │
+│                     │     Enter/y: prepare the official form in the browser · Esc/n: cancel    │                     │
+│                     ╰──────────────────────────────────────────────────────────────────────────╯                     │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+╰─────────────────────────────────────────╯╰───────────────────────────────────────────────────────────────────────────╯
+[Enter] submit  [Esc] cancel
