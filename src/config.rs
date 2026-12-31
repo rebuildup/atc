@@ -13,10 +13,6 @@ use serde::{Deserialize, Serialize};
 use crate::error::{AppError, Result};
 use crate::state::{WorkspaceRoot, atomic_write};
 
-/// Build/test language pattern used when neither CLI flag nor TUI
-/// picker overrides it.
-pub(crate) const DEFAULT_LANGUAGE: &str = "rust";
-
 /// `.atc/config.json` content. Every field has a serde default so a
 /// partial file still loads.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -26,7 +22,10 @@ pub struct Config {
     /// strictly by [`crate::workspace::runtime::resolve`], which is the only
     /// path allowed to interpret it (design doc §0.1).
     pub runtime: String,
-    /// Language pattern for `submit` (matched against the submit form).
+    /// `submit` language override (matched against the submit form).
+    /// Empty means unset: the request defers to `runtime` (design
+    /// doc §0.4), so a Python/PyPy workspace never inherits the
+    /// historical `rust` default.
     pub language: String,
     /// Cargo build profile for `test`: `debug` (dev) or `release`.
     pub build_profile: String,
@@ -46,11 +45,33 @@ pub struct Config {
     pub density: String,
 }
 
+impl Config {
+    /// Effective `submit` language request shared by the CLI, the
+    /// TUI, and `submit` (design doc §0.4): an explicit request
+    /// wins; otherwise a configured override; an absent override
+    /// (`""`) defers to the runtime's pinned selector. A contradictory
+    /// explicit value is returned unchanged so validation refuses it
+    /// instead of silently repairing it.
+    pub(crate) fn submit_language<'a>(
+        &'a self,
+        request: Option<&'a str>,
+        runtime: crate::workspace::runtime::Runtime,
+    ) -> &'a str {
+        request
+            .or(if self.language.is_empty() {
+                None
+            } else {
+                Some(self.language.as_str())
+            })
+            .unwrap_or_else(|| runtime.as_str())
+    }
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
             runtime: "rust".to_owned(),
-            language: DEFAULT_LANGUAGE.to_owned(),
+            language: String::new(),
             build_profile: "debug".to_owned(),
             test_parallelism: 4,
             timeout_scale: 1.0,
@@ -74,10 +95,22 @@ pub fn load_config(project: &WorkspaceRoot) -> Config {
 
 /// Atomically persists `config` to `.atc/config.json`.
 ///
+/// An existing file that does not deserialize is refused: the
+/// in-memory mirror silently falls back to defaults, and writing it
+/// back would destroy a possibly recoverable user file (#956).
+///
 /// # Errors
 ///
-/// Serialization or filesystem failures.
+/// Serialization, filesystem, or unparsable-existing-config failures.
 pub fn save_config(project: &WorkspaceRoot, config: &Config) -> Result<()> {
+    if let Ok(text) = fs::read_to_string(project.config_file())
+        && crate::json::from_str::<Config>(&text).is_err()
+    {
+        return Err(AppError::usage(format!(
+            "{} is not a valid config; fix or remove it before saving settings",
+            project.config_file().display()
+        )));
+    }
     let bytes = serde_json::to_vec_pretty(config)
         .map_err(|e| AppError::env(format!("cannot serialize config.json: {e}")))?;
     project.check_state_path(&project.config_file())?;
@@ -110,7 +143,7 @@ mod tests {
         let (_dir, project) = temp_project();
         let config = load_config(&project);
         assert_eq!(config, Config::default());
-        assert_eq!(config.language, "rust");
+        assert_eq!(config.language, "");
         assert_eq!(config.test_parallelism, 4);
         assert!(config.auto_follow);
         assert!(!config.auto_test_on_save);
@@ -138,7 +171,46 @@ mod tests {
         assert_eq!(partial.theme, "minimal");
         assert!(partial.auto_test_on_save);
         assert_eq!(partial.test_parallelism, 4);
-        assert_eq!(partial.language, "rust");
+        assert_eq!(partial.language, "");
+    }
+
+    #[test]
+    fn save_config_refuses_to_clobber_unparsable_file() {
+        let (_dir, project) = temp_project();
+        fs::write(project.config_file(), "{not json").expect("write");
+        let err = save_config(&project, &Config::default()).expect_err("must refuse");
+        assert!(err.to_string().contains("not a valid config"), "{err}");
+        assert_eq!(
+            fs::read_to_string(project.config_file()).expect("read"),
+            "{not json"
+        );
+        // A wrong-typed value is equally refused.
+        fs::write(project.config_file(), r#"{"runtime":3}"#).expect("write");
+        assert!(save_config(&project, &Config::default()).is_err());
+        // A valid partial file still saves normally.
+        fs::write(project.config_file(), r#"{"theme":"dark"}"#).expect("write");
+        save_config(&project, &Config::default()).expect("valid save");
+    }
+
+    #[test]
+    fn submit_language_resolution() {
+        let mut config = Config::default();
+        let runtime = crate::workspace::runtime::Runtime::Python;
+        // Unset override defers to the runtime keyword.
+        assert_eq!(config.submit_language(None, runtime), "python");
+        assert_eq!(
+            config.submit_language(None, crate::workspace::runtime::Runtime::Pypy),
+            "pypy"
+        );
+        assert_eq!(
+            config.submit_language(None, crate::workspace::runtime::Runtime::Rust),
+            "rust"
+        );
+        // An explicit override wins — including a contradictory one,
+        // which validation refuses rather than silently repairing.
+        config.language = "rust".to_owned();
+        assert_eq!(config.submit_language(None, runtime), "rust");
+        assert_eq!(config.submit_language(Some("pypy"), runtime), "pypy");
     }
 
     #[test]

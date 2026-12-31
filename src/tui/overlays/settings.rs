@@ -24,35 +24,17 @@ pub(crate) fn section_count() -> usize {
     SECTIONS.len()
 }
 
-/// `AtCoder` language patterns offered for `config.language`.
-const LANGUAGES: &[&str] = &[
-    "rust",
-    "cpp",
-    "python",
-    "pypy",
-    "go",
-    "javascript",
-    "typescript",
-    "ruby",
-    "java",
-    "kotlin",
-    "scala",
-    "haskell",
-    "ocaml",
-    "nim",
-    "crystal",
-    "d",
-    "lua",
-    "perl",
-    "php",
-    "c",
-    "csharp",
-    "objective-c",
-    "fortran",
-    "julia",
-    "common-lisp",
-    "text",
-];
+/// `language` cycle options per runtime: `auto` clears the override
+/// so the request defers to `runtime` (design doc §0.4, #956). Only
+/// selectors the runtime can actually submit are offered — foreign
+/// languages and other Python implementations are absent.
+const LANG_AUTO_RUST: &[&str] = &["auto", "rust"];
+const LANG_AUTO_PYTHON: &[&str] = &["auto", "python"];
+const LANG_AUTO_PYPY: &[&str] = &["auto", "pypy"];
+/// `runtime` cycle options inside the Python family (`CPython` ↔
+/// `PyPy`); the Rust family is never offered — switching families
+/// would orphan the `.rs`/`.py` sources (#956).
+const RUNTIME_PYTHON_FAMILY: &[&str] = &["python", "pypy"];
 
 /// Numeric accessor pair for `+/-` adjusted rows.
 type Numeric = Option<(fn(&Config) -> f64, fn(&mut Config, f64))>;
@@ -71,25 +53,59 @@ struct Row {
     numeric: Numeric,
 }
 
+/// Runtime mirrored into `state.config.runtime`; an unparsable
+/// value falls back to Rust rows for display only — strict paths
+/// (`runtime::resolve`) still refuse it (#956).
+fn ui_runtime(state: &AppState) -> crate::workspace::runtime::Runtime {
+    crate::workspace::runtime::Runtime::parse(&state.config.runtime)
+        .unwrap_or(crate::workspace::runtime::Runtime::Rust)
+}
+
 #[allow(
     clippy::too_many_lines,
     clippy::cast_precision_loss,
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss
 )]
-fn rows() -> Vec<(usize, Row)> {
-    let language_options: &'static [&'static str] = LANGUAGES;
-    vec![
-        (
+fn rows(state: &AppState) -> Vec<(usize, Row)> {
+    use crate::workspace::runtime::{Family, Runtime};
+    let runtime = ui_runtime(state);
+    let language_options: &'static [&'static str] = match runtime {
+        Runtime::Rust => LANG_AUTO_RUST,
+        Runtime::Python => LANG_AUTO_PYTHON,
+        Runtime::Pypy => LANG_AUTO_PYPY,
+    };
+    let mut rows = vec![(
+        0,
+        Row {
+            label: "language",
+            get: |s: &AppState| {
+                if s.config.language.is_empty() {
+                    "auto".to_owned()
+                } else {
+                    s.config.language.clone()
+                }
+            },
+            options: language_options,
+            numeric: None,
+        },
+    )];
+    if runtime.family() == Family::Python {
+        // CPython ↔ PyPy only; switching clears the language
+        // override atomically so the new runtime's selector applies.
+        rows.push((
             0,
             Row {
-                label: "language",
-                get: |s: &AppState| s.config.language.clone(),
-                options: language_options,
+                label: "runtime",
+                get: |s: &AppState| s.config.runtime.clone(),
+                options: RUNTIME_PYTHON_FAMILY,
                 numeric: None,
             },
-        ),
-        (
+        ));
+    } else {
+        // `build_profile` drives Cargo only; it is not applicable to
+        // Python-family workspaces and must not look editable (#956).
+        rows.push((
             0,
             Row {
                 label: "build_profile",
@@ -97,7 +113,9 @@ fn rows() -> Vec<(usize, Row)> {
                 options: &["debug", "release"],
                 numeric: None,
             },
-        ),
+        ));
+    }
+    rows.extend([
         (
             1,
             Row {
@@ -204,13 +222,14 @@ fn rows() -> Vec<(usize, Row)> {
                 numeric: None,
             },
         ),
-    ]
+    ]);
+    rows
 }
 
 /// Number of editable rows in `section` (for cursor clamping).
 #[must_use]
-pub(crate) fn item_count(section: usize) -> usize {
-    rows().iter().filter(|(s, _)| *s == section).count()
+pub(crate) fn item_count(state: &AppState, section: usize) -> usize {
+    rows(state).iter().filter(|(s, _)| *s == section).count()
 }
 
 /// Row descriptor for render/input sharing.
@@ -231,7 +250,7 @@ pub(crate) struct Flat {
 #[must_use]
 pub(crate) fn flat(state: &AppState) -> Vec<Flat> {
     let mut per_section = [0usize; 4];
-    rows()
+    rows(state)
         .into_iter()
         .map(|(section, row)| {
             let item = per_section[section];
@@ -251,7 +270,11 @@ pub(crate) fn flat(state: &AppState) -> Vec<Flat> {
 /// Returns `true` when `state.config` changed. Read-only account
 /// rows always return `false`.
 pub(crate) fn cycle(state: &mut AppState, section: usize, item: usize, dir: isize) -> bool {
-    let Some((_, row)) = rows().into_iter().filter(|(s, _)| *s == section).nth(item) else {
+    let Some((_, row)) = rows(state)
+        .into_iter()
+        .filter(|(s, _)| *s == section)
+        .nth(item)
+    else {
         return false;
     };
     if !row.options.is_empty() {
@@ -286,8 +309,28 @@ pub(crate) fn cycle(state: &mut AppState, section: usize, item: usize, dir: isiz
 
 /// Writes a string value into the matching config field.
 fn apply(config: &mut Config, label: &str, value: &str) -> bool {
+    if label == "runtime" {
+        if config.runtime == value {
+            return false;
+        }
+        config.runtime.clear();
+        config.runtime.push_str(value);
+        // The override belongs to the previous runtime; clearing it
+        // in the same save lets the new runtime's selector apply
+        // (#956).
+        config.language.clear();
+        return true;
+    }
+    if label == "language" {
+        let next = if value == "auto" { "" } else { value };
+        if config.language == next {
+            return false;
+        }
+        config.language.clear();
+        config.language.push_str(next);
+        return true;
+    }
     let slot = match label {
-        "language" => &mut config.language,
         "build_profile" => &mut config.build_profile,
         "theme" => &mut config.theme,
         "density" => &mut config.density,
@@ -395,34 +438,5 @@ fn style_bg(theme: &Theme) -> ratatui::style::Style {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::tui::state::fixture_state;
-
-    /// A config value outside the preset list (custom `language`
-    /// pattern) must survive the first cycle: `+1` lands on the
-    /// first option, `-1` on the last — never silently on index 1.
-    #[test]
-    fn cycle_from_unknown_value_goes_to_endpoint() {
-        let mut state = fixture_state(&["a"]);
-        state.config.language = "Python (PyPy)".to_owned();
-        assert!(cycle(&mut state, 0, 0, 1));
-        assert_eq!(state.config.language, "rust");
-
-        let mut state = fixture_state(&["a"]);
-        state.config.language = "Python (PyPy)".to_owned();
-        assert!(cycle(&mut state, 0, 0, -1));
-        assert_eq!(state.config.language, "text");
-    }
-
-    /// In-list values still cycle with wraparound.
-    #[test]
-    fn cycle_in_list_value_wraps() {
-        let mut state = fixture_state(&["a"]);
-        state.config.language = "rust".to_owned();
-        cycle(&mut state, 0, 0, -1);
-        assert_eq!(state.config.language, "text");
-        cycle(&mut state, 0, 0, 1);
-        assert_eq!(state.config.language, "rust");
-    }
-}
+#[path = "settings_tests.rs"]
+mod tests;
