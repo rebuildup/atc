@@ -1,11 +1,12 @@
 # ワークスペース設定
 
-`.atc/config.json` は同じ作業場の CLI と TUI に共通です。手で編集する場合、省略したキーは既定値になります。JSON が壊れている、または値の型が違うと、ファイル全体が既定値で読み込まれます。コメントや末尾のカンマは入れないでください。
+`.atc/config.json` は同じ作業場の CLI と TUI に共通です。手で編集する場合、省略したキーは既定値になります。コメントや末尾のカンマは入れないでください。JSON が壊れている、オブジェクトでない、`runtime` が文字列でない・未知の値の場合、runtime を必要とする操作は推測で進めず、修正案内つきで拒否されます。壊れたファイルを TUI の設定保存で上書きすることもありません。
 
 | キー | 既定値 | JSON での値・効果 |
 | --- | --- | --- |
-| `language` | `"rust"` | 文字列。提出時の言語指定。実際に送れる解答は `.rs` のみで、`rust` または公式フォームの `Rust (1.89.0)` のような正確な表示名を使う。CLI の `--language` が優先。 |
-| `build_profile` | `"debug"` | `"debug"` / `"release"`。テストと準備の Cargo プロファイル。`debug` は Cargo の `dev`。未知の文字列も `dev` 扱い。 |
+| `runtime` | `"rust"` | 文字列。`rust` / `python` / `pypy`。解答形式を一意に決める選択で、`atc init --language` が保存します。`python` は CPython、`pypy` は PyPy を意味し、どちらも `.py` 解答を共有します。Python 系の中では `python` ↔ `pypy` を切り替えられますが、Rust と Python の家族間は解答形式（`.rs` / `.py`）が異なるため同じ作業場では切り替えません（[設計 §0](v2-design.md)）。壊れた config や未知の値は Rust へ暗黙に戻らず、エラーになります。 |
+| `language` | 未設定 | 文字列。`atc submit --language` が優先し、未設定なら `runtime` の公式選択名から導出します（`rust`→Rust、`python`→CPython、`pypy`→PyPy）。runtime と矛盾する指定はエラーです。TUI では `auto` がこの未設定状態です。 |
+| `build_profile` | `"debug"` | `"debug"` / `"release"`。Rust のテストと準備の Cargo プロファイル。`debug` は Cargo の `dev`。未知の文字列も `dev` 扱い。Python/PyPy では適用外です。 |
 | `test_parallelism` | `4` | 非負の整数。ケースの同時実行数。実行時は少なくとも 1、ケースの総数を上限とする。TUI では 1〜32 を 1 ずつ変更。 |
 | `timeout_scale` | `1.0` | 数値。ケースの制限秒数に掛け、実行時の倍率は 0.1〜100.0 に収める。TUI は 0.5 ずつ変更し同じ範囲に収める。 |
 | `auto_follow` | `true` | `true` / `false`。自動追従を許可する設定。`true` かつ画面が `AUTO` のときだけ追従。`a` は `AUTO` / `PIN` の切替で、`false` の設定は上書きしない。 |
@@ -14,7 +15,7 @@
 | `theme` | `"dark"` | `"dark"` / `"high_contrast"` / `"minimal"`。TUI の配色。 |
 | `density` | `"auto"` | `"auto"` / `"compact"` / `"wide"`。TUI の表示密度。自動なら端末幅に合わせる。 |
 
-TUI の言語欄には `rust`、`cpp`、`python`、`pypy`、`go`、`javascript`、`typescript`、`ruby`、`java`、`kotlin`、`scala`、`haskell`、`ocaml`、`nim`、`crystal`、`d`、`lua`、`perl`、`php`、`c`、`csharp`、`objective-c`、`fortran`、`julia`、`common-lisp`、`text` が並びます。欄に表示されることと、非 Rust のソースを提出できることは別です。この版で提出するなら `rust` を選びます。
+TUI の設定画面（`,`）では、Python/PyPy の作業場に `runtime` の切替行（CPython ↔ PyPy）が出ます。runtime を変えると `language` の指定は同時に解除され、新しい runtime の既定へ戻ります。`language` 欄には `auto` とその runtime が実際に送れる選択肢だけが並び、他言語や別の Python 実装は表示されません。Rust の作業場では `build_profile` が表示され、runtime の切替は出ません。
 
 ## 見た目と同時実行数だけ変える
 
@@ -29,8 +30,8 @@ TUI の言語欄には `rust`、`cpp`、`python`、`pypy`、`go`、`javascript`�
 
 CLI のテスト・準備・提出は次の実行で設定を読みます。TUI の `,` で変更すると、その場で設定ファイルに保存します。外部エディターで保存した変更も TUI が読み直します。配色や密度は次の描画、実行設定は次の処理に反映されます。すでに実行中のテストを変更するものではありません。追従しない場合は、設定の `auto_follow` が `true` で、画面表示が `AUTO` か確認します。
 
-## 雛形と Rust の設定は別ファイル
+## 雛形と言語別の設定は別ファイル
 
-`.atc/template.rs` は新しく作る解答にだけ使います。変えた雛形を既存の解答へ反映したい場合は、解答側で必要な部分を自分で編集します。`join` し直しても上書きされません。
+`.atc/template.rs` / `.atc/template.py` は新しく作る解答にだけ使います（runtime に対応する方）。変えた雛形を既存の解答へ反映したい場合は、解答側で必要な部分を自分で編集します。`join` し直しても上書きされません。
 
-`.atc/rust.toml` は新規コンテストの公式情報、ツールチェーン、edition、依存選択に使います。[Rust 環境](rust-environment.md) で新規作成と既存設定の変更を分けて説明しています。秘密の URL やセッション情報はこれらの設定ファイルに書かないでください。
+`.atc/rust.toml` は Rust の新規コンテストの公式情報、ツールチェーン、edition、依存選択に使います。[Rust 環境](rust-environment.md) で新規作成と既存設定の変更を分けて説明しています。`.atc/python.toml` の `interpreter` には Python/PyPy で使う実行ファイル名またはパスを 1 つだけ書けます。未指定なら `python` → `python3`（CPython）、`pypy3` → `pypy`（PyPy）の順に PATH から探します。秘密の URL やセッション情報はこれらの設定ファイルに書かないでください。
