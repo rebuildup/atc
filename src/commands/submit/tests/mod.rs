@@ -113,7 +113,12 @@ fn wrong_ambiguous_challenged_or_edited_submission_cannot_reach_loopback() {
     ] {
         let error = plan_for(&form)
             .and_then(|plan| {
-                super::require_direct_form(&plan.problem, &form, Some(&plan.language))?;
+                super::require_direct_form(
+                    &plan.problem,
+                    &form,
+                    Some(&plan.language),
+                    plan.runtime,
+                )?;
                 super::post_plan(&client, &endpoint, &plan, form.csrf_token)
             })
             .expect_err("submission stopped");
@@ -164,7 +169,13 @@ fn challenged_form_returns_manual_instructions_without_credentials() {
     let form = crate::parse::submit::parse_submit_form(html)
         .expect("parse")
         .expect("submit form");
-    let err = super::require_direct_form(&problem, &form, None).expect_err("manual recovery");
+    let err = super::require_direct_form(
+        &problem,
+        &form,
+        None,
+        crate::workspace::runtime::Runtime::Rust,
+    )
+    .expect_err("manual recovery");
     let message = err.to_string();
     assert!(message.starts_with("not sent:"));
     assert!(message.contains("abc350_a"));
@@ -418,60 +429,4 @@ fn junctioned_source_dir_is_refused_before_any_client_or_post() {
     assert!(err.to_string().contains("symlink/junction"), "{err}");
 }
 
-/// Python submit plan: the runtime keyword resolves the unique
-/// versioned `CPython` option; `PyPy`/`Codon`/ambiguous forms are refused
-/// (design doc §0.4).
-#[test]
-fn python_plan_resolves_cpython_and_refuses_other_implementations() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    init_project(dir.path(), crate::workspace::runtime::Runtime::Python).expect("init");
-    fs::write(
-        dir.path().join(".atc/config.json"),
-        r#"{"runtime":"python","language":"python"}"#,
-    )
-    .expect("config");
-    let root = WorkspaceRoot {
-        root: dir.path().to_path_buf(),
-        atc_dir: dir.path().join(".atc"),
-    };
-    let package = root.root.join("abc350");
-    fs::create_dir_all(package.join("src")).expect("mkdir src");
-    fs::create_dir_all(package.join("cases/a")).expect("mkdir cases");
-    write_problem(&package.join("cases/a"), "abc350", "abc350_a");
-    fs::write(package.join("src/a.py"), "print(1)\n").expect("source");
-    let problem = crate::workspace::ProblemRef {
-        package: package.clone(),
-        label: "a".to_owned(),
-        info: crate::workspace::ProblemInfo {
-            contest: "abc350".to_owned(),
-            task: "abc350_a".to_owned(),
-            url: "https://atcoder.jp/contests/abc350/tasks/abc350_a".to_owned(),
-            time_limit: None,
-            memory_limit: None,
-            score: None,
-            samples: 0,
-        },
-    };
-    let source = "print(1)\n".to_owned();
-    let form = parsed_form(
-        "abc350_a",
-        r#"<option value="8001">Python (3.13.7)</option>
-           <option value="8002">Python (PyPy 3.11-v7.3.20)</option>
-           <option value="8003">Codon (0.5.0)</option>"#,
-        "",
-    );
-    let plan = super::preflight::plan_for_form(
-        &root,
-        problem.clone(),
-        source.clone(),
-        "python",
-        &form,
-        true,
-    )
-    .expect("python plan");
-    assert_eq!(plan.language.name, "Python (3.13.7)");
-    assert_eq!(plan.language.id, "8001");
-    assert_eq!(plan.runtime, crate::workspace::runtime::Runtime::Python);
-    // The PyPy keyword is a different runtime's choice: refused.
-    assert!(super::preflight::plan_for_form(&root, problem, source, "pypy", &form, true).is_err());
-}
+mod python;

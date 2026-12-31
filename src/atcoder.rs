@@ -337,10 +337,12 @@ fn python_impl_name(runtime: Runtime) -> &'static str {
 }
 
 /// Classifies an official language display name into its Python
-/// implementation: `Python (3.13.7)` is `CPython`, `Python (PyPy
-/// 3.11-v7.3.20)` and `PyPy (...)` are `PyPy`. Only versioned names
-/// qualify — bare `Python`, `Codon`, and other backends yield `None`
-/// so they can never be selected by partial match.
+/// implementation. Recognized spellings: `Python (CPython
+/// 3.13.7)`, `Python (PyPy 3.11-v7.3.20)`, `PyPy (...)`, and the
+/// legacy bare-version `Python (3.13.7)` (`CPython`). Any other
+/// implementation label — `Codon` included — yields `None`, so a
+/// foreign backend can never be selected by partial match or
+/// attributed to CPython/PyPy. Only versioned names qualify.
 fn python_impl(name: &str) -> Option<&'static str> {
     let name = normalize_language(name);
     let versioned = |inner: &str| !inner.is_empty() && inner.chars().any(|c| c.is_ascii_digit());
@@ -350,15 +352,21 @@ fn python_impl(name: &str) -> Option<&'static str> {
     {
         return versioned(inner).then_some("pypy");
     }
-    if let Some(inner) = name
+    let inner = name
         .strip_prefix("python (")
-        .and_then(|rest| rest.strip_suffix(')'))
-    {
-        return versioned(inner).then_some(if inner.contains("pypy") {
-            "pypy"
-        } else {
-            "cpython"
-        });
+        .and_then(|rest| rest.strip_suffix(')'))?;
+    if !versioned(inner) {
+        return None;
+    }
+    let inner = inner.trim_start();
+    if inner.starts_with("pypy") {
+        return Some("pypy");
+    }
+    if inner.starts_with("cpython") {
+        return Some("cpython");
+    }
+    if inner.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+        return Some("cpython");
     }
     None
 }

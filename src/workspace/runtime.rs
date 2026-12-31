@@ -82,6 +82,17 @@ impl Runtime {
     pub fn language_key(self) -> &'static str {
         self.as_str()
     }
+
+    /// Human-readable implementation name for user-facing guidance
+    /// (manual recovery, diagnostics): `Rust`, `CPython`, `PyPy`.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Rust => "Rust",
+            Self::Python => "CPython",
+            Self::Pypy => "PyPy",
+        }
+    }
 }
 
 impl Family {

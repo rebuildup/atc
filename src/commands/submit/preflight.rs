@@ -47,18 +47,23 @@ impl SubmitPlan {
         self.verify_source().is_err() || self.current_test_status(root) != self.test
     }
 
-    pub(super) fn description(&self) -> String {
-        let parity = if self.runtime.family() == crate::workspace::runtime::Family::Python {
+    /// Parity disclaimer matching the plan's runtime family.
+    pub(crate) fn parity_status(&self) -> &'static str {
+        if self.runtime.family() == crate::workspace::runtime::Family::Python {
             TOOLCHAIN_STATUS_PYTHON
         } else {
             TOOLCHAIN_STATUS
-        };
+        }
+    }
+
+    pub(super) fn description(&self) -> String {
         let mut text = format!(
-            "submit target: {} · {} · {} (ID {}). {parity}",
+            "submit target: {} · {} · {} (ID {}). {}",
             self.problem.key(),
             self.problem.source_path().display(),
             self.language.name,
             self.language.id,
+            self.parity_status(),
         );
         if self.requires_browser {
             text.push_str(
@@ -136,12 +141,16 @@ pub(super) fn read_source(problem: &ProblemRef) -> Result<String> {
     fs::read_to_string(&path).map_err(|err| not_sent(io(&path, err)))
 }
 
-pub(super) fn fetch_form(client: &Client, problem: &ProblemRef) -> Result<SubmitForm> {
+pub(super) fn fetch_form(
+    client: &Client,
+    problem: &ProblemRef,
+    runtime: crate::workspace::runtime::Runtime,
+) -> Result<SubmitForm> {
     client
         .ensure_authenticated()
-        .map_err(|err| manual_recovery(problem, err, None))?;
+        .map_err(|err| manual_recovery(problem, err, None, runtime))?;
     crate::atcoder::submit_form(client, problem.contest(), problem.task())
-        .map_err(|err| manual_recovery(problem, err, None))
+        .map_err(|err| manual_recovery(problem, err, None, runtime))
 }
 
 pub(super) fn plan_for_form(
@@ -190,7 +199,7 @@ pub(crate) fn prepare_confirmation(
     }
     let source = read_source(&problem)?;
     let client = Client::new(root.clone());
-    let form = fetch_form(&client, &problem)?;
+    let form = fetch_form(&client, &problem, runtime)?;
     let config = crate::config::load_config(root);
     let plan = plan_for_form(
         root,
