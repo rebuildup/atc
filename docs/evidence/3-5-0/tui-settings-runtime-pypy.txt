@@ -1,0 +1,40 @@
+ atc  verify-350  1 [all ▾]                                                                        AUTO  ● rebuild 1046
+╭─────────────────────────────────────────╮╭───────────────────────────────────────────────────────────────────────────╮
+│ label  test     submit   src   live     ││ abc350_a (abc350/a) abc350/src/a.py  TL 2 sec  ML 1024 MiB  3 cases  -610 │
+│▎ a      STALE     --         3h     -- -││                                                                           │
+│                                         ││── sample cases ──                                                         │
+│                                         ││saved tests are stale (source or cases changed)                            │
+│                                         ││Previous run only - t: retest all                                          │
+│                       ╭ settings ────────────────────────────────────────────────────────────╮                       │
+│                       │ general                                                              │                       │
+│                       │  language              ‹ auto ›                                      │                       │
+│                       │▎ runtime               ‹ pypy ›  +/- cycle                           │                       │
+│                       │                                                                      │                       │
+│                       │ testing                                                              │                       │
+│                       │  test_parallelism      ‹ 4 ›                                         │                       │
+│                       │  timeout_scale         ‹ 1.0x ›                                      │                       │
+│                       │  auto_test_on_save     ‹ false ›                                     │                       │
+│                       │  submit_require_pass   ‹ true ›                                      │                       │
+│                       │                                                                      │                       │
+│                       │ display                                                              │                       │
+│                       │  auto_follow           ‹ true ›                                      │                       │
+│                       │  theme                 ‹ dark ›                                      │                       │
+│                       │  density               ‹ auto ›                                      │                       │
+│                       │                                                                      │                       │
+│                       │ account                                                              │                       │
+│                       │  session               ‹ rebuild ›                                   │                       │
+│                       │  bridge                ‹ 127.0.0.1:41000 ›                           │                       │
+│                       │  actions               ‹ [l] login  [L] logout  [d] doctor ›         │                       │
+│                       │                                                                      │                       │
+│                       │                                                                      │                       │
+│                       │                                                                      │                       │
+│                       │                                                                      │                       │
+│                       │ ↑↓ select · enter/space cycle · ,/[] section · l/L/d account · esc cl│                       │
+│                       ╰──────────────────────────────────────────────────────────────────────╯                       │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+╰─────────────────────────────────────────╯╰───────────────────────────────────────────────────────────────────────────╯
+[↑↓] select  [Enter] change  [,[]] section  [l/L/d] account  [Esc] close

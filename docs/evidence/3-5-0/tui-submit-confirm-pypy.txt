@@ -1,0 +1,40 @@
+ atc  verify-350  1 [all ▾]                                                                        AUTO  ● rebuild 1046
+╭─────────────────────────────────────────╮╭───────────────────────────────────────────────────────────────────────────╮
+│ label  test     submit   src   live     ││ abc350_a (abc350/a) abc350/src/a.py  TL 2 sec  ML 1024 MiB  3 cases  -610 │
+│▎ a      PASS  ███ 3/3   --         3h   ││                                                                           │
+│                                         ││── sample cases ──                                                         │
+│                                         ││  case 1 (sample_1.in)  PASS     20ms                                      │
+│                                         ││    enter/space: expand i/o                                                │
+│                                         ││  case 2 (sample_2.in)  PASS     18ms                                      │
+│                                         ││    enter/space: expand i/o                                                │
+│                                         ││  case 3 (sample_3.in)  PASS     18ms                                      │
+│                                         ││    enter/space: expand i/o                                                │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                     ╭ submit ──────────────────────────────────────────────────────────────────╮                     │
+│                     │abc350/abc350_a                                                           │                     │
+│                     │/Users/rebui/work/atc/.tmp/verify-350/abc350/src/a.py                     │                     │
+│                     │Python (PyPy 3.11-v7.3.20) (ID 6083)                                      │                     │
+│                     │Local interpreter parity with AtCoder is unverified                       │                     │
+│                     │official form requires browser auth: the browser form is prepared and     │                     │
+│                     │verified, but you submit it yourself — nothing is sent by atc             │                     │
+│                     │all cases passed for this source and case set                             │                     │
+│                     │Previous run: 3/3 passed                                                  │                     │
+│                     │                                                                          │                     │
+│                     │                                                                          │                     │
+│                     │                                                                          │                     │
+│                     │     Enter/y: prepare the official form in the browser · Esc/n: cancel    │                     │
+│                     ╰──────────────────────────────────────────────────────────────────────────╯                     │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+│                                         ││                                                                           │
+╰─────────────────────────────────────────╯╰───────────────────────────────────────────────────────────────────────────╯
+[Enter] submit  [Esc] cancel
