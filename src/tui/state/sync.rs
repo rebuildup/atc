@@ -11,6 +11,7 @@ use std::time::SystemTime;
 use crate::activity::{self, now_ms};
 use crate::config;
 use crate::state::{WorkspaceRoot, load_bridge, load_session, load_session_handle};
+use crate::tui::state::variants::{file_mtime, variant_sources};
 use crate::tui::state::{AppState, CaseIo, DetailData, Follow, Toast, ToastKind, preview};
 use crate::workspace::{
     ProblemRef, compare_case_inputs, is_problem_dir, list_all_problems, list_contests,
@@ -89,7 +90,8 @@ impl AppState {
         self.sync_session(project);
         self.sync_config(project);
         self.sync_results(project);
-        self.sync_sources();
+        self.sync_variants(project);
+        self.sync_sources(project);
         self.confirmation_changed = matches!(&self.overlay, super::Overlay::SubmitConfirm(plan)
             if plan.confirmation_changed(project));
         self.sync_cache(project);
@@ -147,6 +149,9 @@ impl AppState {
     fn apply_workspace(&mut self, problems: Vec<ProblemRef>) {
         let keep = self.selected_entry().map(ProblemRef::key);
         self.problems = problems;
+        // Source files may have appeared/disappeared: force a variant
+        // re-resolve on the next `sync_variants`.
+        self.variants_dirty = true;
         if let Some(index) = keep.as_ref().and_then(|key| self.index_of(key)) {
             self.selected = index;
         } else {
@@ -236,18 +241,39 @@ impl AppState {
             .retain(|key, _| self.results_mtimes.contains_key(key));
     }
 
-    /// Stats every joined problem's `src/<label>.rs` for save ages
-    /// and feeds the auto-test debounce (FR-003). Keyed by problem
-    /// key.
-    fn sync_sources(&mut self) {
+    /// Stats every variant source file for save ages and feeds the
+    /// auto-test debounce (FR-003, design doc §0.6). `src_mtimes`
+    /// keeps one newest-mtime entry per problem for display/follow;
+    /// `variant_mtimes` keeps one entry per source file keyed
+    /// `"contest/task@<runtime>"` so a `.py` save targets the
+    /// Python-family variant and a `.rs` save the Rust one.
+    fn sync_sources(&mut self, project: &WorkspaceRoot) {
         let mut mtimes = BTreeMap::new();
+        let mut variant_mtimes = BTreeMap::new();
         for problem in &self.problems {
-            if let Ok(mtime) = fs::metadata(problem.source_path()).and_then(|m| m.modified()) {
-                mtimes.insert(problem.key(), mtime);
+            let key = problem.key();
+            let mut newest: Option<SystemTime> = None;
+            for (runtime, path) in variant_sources(project, problem) {
+                if let Some(mtime) = file_mtime(&path) {
+                    variant_mtimes.insert(format!("{key}@{}", runtime.as_str()), mtime);
+                    newest = Some(newest.map_or(mtime, |n| n.max(mtime)));
+                }
+            }
+            // Problems whose variant cannot be enumerated (no
+            // sources at all) fall back to the compatibility path.
+            if newest.is_none()
+                && let Some(mtime) = file_mtime(&problem.source_path())
+            {
+                newest = Some(mtime);
+            }
+            if let Some(mtime) = newest {
+                mtimes.insert(key, mtime);
             }
         }
-        self.save_jobs.observe(&self.src_mtimes, &mtimes);
+        self.save_jobs
+            .observe(&self.variant_mtimes, &variant_mtimes);
         self.src_mtimes = mtimes;
+        self.variant_mtimes = variant_mtimes;
     }
 
     // Only the last drawn viewport and inspector can claim a current result.

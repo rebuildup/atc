@@ -36,6 +36,14 @@
         waiting_auth: '認証待ち',
         working: '実行中',
     };
+    // Variant runtime ids projected by the bridge (`rust`/`python`/
+    // `pypy`) get the same display labels the TUI uses so a page
+    // reader can tell which answer variant a verdict belongs to.
+    const RUNTIME_LABELS = { rust: 'Rust', python: 'CPython', pypy: 'PyPy' };
+
+    function runtimeLabel(runtime) {
+        return typeof runtime === 'string' ? RUNTIME_LABELS[runtime] || runtime : null;
+    }
 
     let cleanup = null;
     let generation = 0;
@@ -158,10 +166,15 @@
             if (test && typeof test.all_pass === 'boolean') {
                 const cases = Array.isArray(test.cases) ? test.cases : [];
                 const pass = cases.filter((c) => c && c.pass === true).length;
+                // The projected `runtime` pins the verdict to one
+                // answer variant; a problem with Rust+Python answers
+                // must not read as a single unlabeled result.
+                const rt = runtimeLabel(test.runtime);
+                const tag = rt ? `（${rt}）` : '';
                 parts.push(
                     test.all_pass && testFresh(test)
-                        ? `サンプル全通過${cases.length ? `（${pass}/${cases.length}）` : ''}`
-                        : `サンプル ${pass}/${cases.length} 通過${testNote(test)}`
+                        ? `サンプル全通過${tag}${cases.length ? `（${pass}/${cases.length}）` : ''}`
+                        : `サンプル ${pass}/${cases.length} 通過${tag}${testNote(test)}`
                 );
             }
             const submits = Array.isArray(r.submits) ? r.submits : [];
@@ -234,7 +247,14 @@
             const test = r.test;
             if (test) {
                 const cases = Array.isArray(test.cases) ? test.cases : [];
-                frag.appendChild(el('div', 'atc-rs-h', 'サンプルテスト'));
+                const rt = runtimeLabel(test.runtime);
+                frag.appendChild(
+                    el(
+                        'div',
+                        'atc-rs-h',
+                        `サンプルテスト${rt ? `（${rt}）` : ''}`
+                    )
+                );
                 frag.appendChild(
                     el(
                         'div',
@@ -244,6 +264,30 @@
                             : `通過 ${cases.filter((c) => c && c.pass === true).length}/${cases.length} 件${testNote(test)}`
                     )
                 );
+                // Per-variant breakdown (design doc §0.5): when the
+                // problem carries answers in more than one runtime,
+                // each variant's own verdict is listed — the selected
+                // variant above is never merged with its siblings.
+                const tests =
+                    r.tests && typeof r.tests === 'object' ? r.tests : null;
+                if (tests && Object.keys(tests).length > 1) {
+                    for (const [key, entry] of Object.entries(tests)) {
+                        if (!entry || typeof entry !== 'object') continue;
+                        const label = runtimeLabel(entry.runtime || key) || key;
+                        const ecases = Array.isArray(entry.cases) ? entry.cases : [];
+                        frag.appendChild(
+                            el(
+                                'div',
+                                'atc-rs-line',
+                                `${label}: ${
+                                    entry.all_pass === true && testFresh(entry)
+                                        ? `全 ${ecases.length} 件通過`
+                                        : `通過 ${ecases.filter((c) => c && c.pass === true).length}/${ecases.length} 件${testNote(entry)}`
+                                }`
+                            )
+                        );
+                    }
+                }
                 for (const c of cases.slice(0, 20)) {
                     if (!c) continue;
                     frag.appendChild(
@@ -264,6 +308,7 @@
                 for (const s of submits.slice(-8).reverse()) {
                     const bits = [
                         s.verdict,
+                        runtimeLabel(s.runtime),
                         typeof s.language === 'string' ? s.language : null,
                         Number.isFinite(s.at_ms) ? fmtAge(s.at_ms) : null,
                     ].filter(Boolean);
@@ -401,21 +446,34 @@
                 .slice(-8)
                 .map(
                     (s) =>
-                        `${s.submission_id}:${s.verdict}:${s.language || ''}:` +
-                        `${s.at_ms ?? ''}:${s.elapsed_ms ?? ''}`
+                        `${s.submission_id}:${s.verdict}:${s.runtime || ''}:` +
+                        `${s.language || ''}:${s.at_ms ?? ''}:${s.elapsed_ms ?? ''}`
                 )
                 .join(',');
             const cases =
                 r && r.test && Array.isArray(r.test.cases) ? r.test.cases : [];
+            // Per-variant test entries are part of the rendered
+            // output (detail breakdown), so they join the signature.
+            const variants =
+                r && r.tests && typeof r.tests === 'object' ? r.tests : {};
+            const variantSig = Object.keys(variants)
+                .sort()
+                .map((key) => {
+                    const t = variants[key];
+                    return t
+                        ? `${key}:${t.all_pass}:${t.status || ''}:${t.runtime || ''}`
+                        : `${key}:`;
+                })
+                .join(',');
             const testSig =
                 r && r.test
-                    ? `${r.test.all_pass}:${r.test.status || ''}:${cases
+                    ? `${r.test.runtime || ''}:${r.test.all_pass}:${r.test.status || ''}:${cases
                           .map(
                               (c) =>
                                   `${c.case}:${c.verdict}:${c.pass}:${c.elapsed_ms ?? ''}`
                           )
-                          .join(',')}`
-                    : '-';
+                          .join(',')}:${variantSig}`
+                    : `-:${variantSig}`;
             parts.push(
                 `${key}:${m.projectId}:${m.account || ''}:${jobs.join(';')}:` +
                     `${testSig}:${submitSig}`

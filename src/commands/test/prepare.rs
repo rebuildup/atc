@@ -72,6 +72,7 @@ pub(crate) fn run(
         selector,
         dependencies_only,
         runtime,
+        true,
         |phase, next| {
             if let Some(previous) = spinner.take() {
                 crate::ui::Spinner::finish(previous);
@@ -105,6 +106,7 @@ pub(crate) fn prepare(
     selector: Option<&str>,
     dependencies_only: bool,
     runtime_flag: Option<crate::workspace::runtime::Runtime>,
+    persist_selection: bool,
     mut announce: impl FnMut(&str, &str),
 ) -> Result<Prepared> {
     let started = Instant::now();
@@ -122,7 +124,10 @@ pub(crate) fn prepare(
         if let Some(flag) = runtime_flag {
             crate::workspace::scope::restrict_runtime(std::slice::from_mut(&mut selected), flag)?;
         }
-        if selector.is_some() {
+        // `persist_selection` is `false` only for save-triggered TUI
+        // jobs: their variant pin targets the saved source without
+        // rewriting the recorded choice (design doc §0.6).
+        if selector.is_some() && persist_selection {
             crate::workspace::scope::persist_selection(&scope.root, &selected)?;
         }
         let runtime = selected.request.resolve(&scope.root, &selected.problem)?;

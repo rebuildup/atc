@@ -10,6 +10,21 @@ pub enum Overlay {
         /// Selected item index.
         index: usize,
     },
+    /// Variant picker for one problem (`v` / rail badge click,
+    /// design doc §0.6): lists the available runtimes with each
+    /// variant's last test verdict; Enter persists the choice to
+    /// `.atc/selections.json`.
+    VariantPicker {
+        /// `contest/task` key of the problem being picked for.
+        problem: String,
+        /// Highlighted row index into `rows`.
+        index: usize,
+        /// Available variants snapshot at open time.
+        rows: Vec<VariantRow>,
+        /// The variant resolved when the picker opened (`current`
+        /// marker); `None` when ambiguous.
+        current: Option<crate::workspace::runtime::Runtime>,
+    },
     /// Settings overlay (`,`).
     Settings {
         /// Selected section index.
@@ -69,4 +84,14 @@ pub enum Overlay {
         /// Calculator performance input buffer (tab 2).
         input: String,
     },
+}
+
+/// One row of the variant picker: an available runtime plus its
+/// last local-test verdict label (`—` when never run).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VariantRow {
+    /// The variant runtime (`rust` / `python` / `pypy`).
+    pub runtime: crate::workspace::runtime::Runtime,
+    /// Verdict badge text (`PASS`, `STALE`, …, `—`).
+    pub badge: String,
 }
