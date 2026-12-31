@@ -259,9 +259,14 @@ fn join_target_inner(
             }
         };
     // Only the Rust backend needs the verified official toolchain;
-    // Python/PyPy packages are Cargo-free (design doc §0.2).
-    let contest_env = if pending.needs_new_package(root)
-        && runtime.family() == crate::workspace::runtime::Family::Rust
+    // Python/PyPy packages are Cargo-free (design doc §0.2). The env
+    // is required whenever the contest package has no `Cargo.toml`
+    // yet — a fresh package *or* a Python-family package gaining its
+    // first Rust variant (design doc §5.2).
+    let contest_env = if runtime.family() == crate::workspace::runtime::Family::Rust
+        && !commit::contest_dir_for(root, pending.contest())
+            .join("Cargo.toml")
+            .is_file()
     {
         phase("checking official Rust environment");
         Some(crate::rust_env::for_join(root, pending.contest(), note)?)

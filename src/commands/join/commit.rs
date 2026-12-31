@@ -56,6 +56,7 @@ impl PendingJoin {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn needs_new_package(&self, root: &WorkspaceRoot) -> bool {
         needs_scaffold(&contest_dir_for(root, self.contest()))
     }
@@ -157,6 +158,9 @@ pub(super) fn commit_joins(
     if single_problem
         && let Some(explicit) = variant
         && let Some(joined) = results.first()
+        // A statement-only problem never gets a source, so there is
+        // no variant to select — recording one would be a dead entry.
+        && joined.scaffold
     {
         crate::workspace::variant::selections::set_locked(
             root,
@@ -182,10 +186,15 @@ fn materialize_all(
 ) -> Result<Vec<JoinedProblem>> {
     let ext = runtime.family().extension();
     if runtime.family() == Family::Rust {
-        if let Some(contest_env) = contest_env
-            && needs_scaffold(contest_dir)
-        {
-            contest_env.create(contest_dir)?;
+        if let Some(contest_env) = contest_env {
+            if needs_scaffold(contest_dir) {
+                contest_env.create(contest_dir)?;
+            } else if !contest_dir.join("Cargo.toml").exists() {
+                // A Python-family package gaining its first Rust
+                // variant: install the pinned env files without
+                // touching the existing sources (design doc §5.2).
+                contest_env.install(contest_dir)?;
+            }
         }
         let project = ensure_package(contest_dir, contest)?;
         let mut results = Vec::new();

@@ -66,7 +66,8 @@ pub enum Command {
         target: String,
         /// Answer variant for the new problems: `rust` (default),
         /// `python` (`CPython`), or `pypy`. Overrides the workspace
-        /// `runtime` default for this join only (design doc §0.1).
+        /// `runtime` default; a single-problem join also records it
+        /// as that problem's selected variant (design doc §0.1).
         #[arg(long, value_parser = ["rust", "python", "pypy"])]
         language: Option<String>,
     },
