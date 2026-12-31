@@ -7,8 +7,10 @@
 //! resolution re-validates every entry against the sources actually
 //! on disk, so an uninterpretable value or a key naming a problem
 //! that no longer exists is simply treated as unset. Reads are
-//! therefore tolerant by contract; writes are atomic and preserve
-//! every entry they cannot interpret.
+//! therefore tolerant by contract; writes are atomic, preserve
+//! every entry they cannot interpret, and run under the workspace
+//! lock so concurrent CLI/TUI selections for *different* problems
+//! cannot lose each other's updates.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -51,13 +53,28 @@ pub fn get(root: &WorkspaceRoot, key: &str) -> Option<Runtime> {
 
 /// Records `runtime` as the selected variant of `key`, preserving
 /// every other entry — including ones this build cannot interpret —
-/// and writing atomically. Also keeps `.atc/.gitignore` covering the
-/// file for workspaces initialized before the entry existed.
+/// and writing atomically. The read-modify-write runs under the
+/// workspace lock ([`crate::state::lock_state`]) so concurrent
+/// CLI/TUI selections serialize instead of lost-updating. Also
+/// keeps `.atc/.gitignore` covering the file for workspaces
+/// initialized before the entry existed.
+///
+/// # Errors
+///
+/// Lock, unsafe `key` component, I/O or serialization failures.
+pub fn set(root: &WorkspaceRoot, key: &str, runtime: Runtime) -> Result<()> {
+    let _lock = crate::state::lock_state(root)?;
+    set_locked(root, key, runtime)
+}
+
+/// [`set`] for callers already holding the workspace lock — the
+/// join commit persists a fetched variant inside its own locked
+/// section (design doc §0.1, §0.2).
 ///
 /// # Errors
 ///
 /// Unsafe `key` components, I/O or serialization failures.
-pub fn set(root: &WorkspaceRoot, key: &str, runtime: Runtime) -> Result<()> {
+pub(crate) fn set_locked(root: &WorkspaceRoot, key: &str, runtime: Runtime) -> Result<()> {
     let (contest, task) = key
         .split_once('/')
         .ok_or_else(|| AppError::usage(format!("selection key `{key}` is not `contest/task`")))?;
@@ -194,6 +211,40 @@ mod tests {
             assert!(set(&root, key, Runtime::Rust).is_err(), "{key}");
         }
         assert!(!root.selections_file().exists());
+    }
+
+    /// Concurrent `set` calls for *different* problems (CLI test /
+    /// TUI picker interleavings) serialize on the workspace lock:
+    /// every entry survives, none is lost-updated away.
+    #[test]
+    fn concurrent_sets_preserve_every_problem() {
+        let (_dir, root) = temp_root();
+        let writers = 6;
+        let per_writer = 15;
+        let mut handles = Vec::new();
+        for w in 0..writers {
+            let root = WorkspaceRoot {
+                root: root.root.clone(),
+                atc_dir: root.atc_dir.clone(),
+            };
+            handles.push(std::thread::spawn(move || {
+                for j in 0..per_writer {
+                    let key = format!("abc{w:03}/task_{j}");
+                    set(&root, &key, Runtime::Python).expect("set");
+                }
+            }));
+        }
+        for handle in handles {
+            handle.join().expect("writer thread");
+        }
+        let loaded = load(&root);
+        assert_eq!(loaded.len(), writers * per_writer);
+        for w in 0..writers {
+            for j in 0..per_writer {
+                let key = format!("abc{w:03}/task_{j}");
+                assert_eq!(loaded.get(&key), Some(&Runtime::Python), "{key}");
+            }
+        }
     }
 
     #[test]

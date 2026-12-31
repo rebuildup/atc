@@ -100,10 +100,13 @@ pub enum Job {
     },
     /// Execute the exact TUI-confirmed submission.
     Submit(Arc<SubmitPlan>),
-    /// `atc join <target>`.
+    /// `atc join <target> [--language <runtime>]`.
     Join {
-        /// Contest id or problem reference.
+        /// Contest id, problem reference, or problem URL.
         target: String,
+        /// Explicit fetch runtime (`join --language`); `None` uses
+        /// the workspace default and never records a selection.
+        language: Option<crate::workspace::runtime::Runtime>,
     },
     /// `atc get [problem]` (refresh cases).
     Get {
@@ -160,7 +163,10 @@ impl Job {
             }
             Self::PrepareSubmit { problem, .. } => format!("check {}", problem.key()),
             Self::Submit(plan) => format!("submit {}", plan.problem.key()),
-            Self::Join { target } => format!("join {target}"),
+            Self::Join { target, language } => match language {
+                Some(runtime) => format!("join {target} --language {}", runtime.as_str()),
+                None => format!("join {target}"),
+            },
             Self::Get { problem } => {
                 format!("get {}", problem.as_deref().unwrap_or("all"))
             }

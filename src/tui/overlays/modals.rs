@@ -36,20 +36,25 @@ fn panel(
     inner
 }
 
-/// Join modal (`J`): contest/problem id text input.
+/// Join modal (`J`): contest/problem id text input plus a fetch
+/// language (`Tab` cycles; `None` = the workspace default runtime).
 pub(crate) fn render_join(frame: &mut Frame, area: Rect, state: &AppState, theme: &Theme) {
-    let crate::tui::state::Overlay::Join { input } = &state.overlay else {
+    let crate::tui::state::Overlay::Join { input, language } = &state.overlay else {
         return;
     };
-    let inner = panel(frame, area, state, theme, "join", 64, 9);
+    let inner = panel(frame, area, state, theme, "join", 64, 10);
     let rows = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(3),
+            Constraint::Length(4),
             Constraint::Min(1),
             Constraint::Length(1),
         ])
         .split(inner);
+    let language_text = language.map_or_else(
+        || "default (workspace runtime)".to_owned(),
+        |runtime| format!("{} ({})", runtime.as_str(), runtime.label()),
+    );
     frame.render_widget(
         Paragraph::new(vec![
             Line::from(""),
@@ -59,6 +64,11 @@ pub(crate) fn render_join(frame: &mut Frame, area: Rect, state: &AppState, theme
                 Span::styled("▌", theme.accent()),
             ]),
             Line::from(""),
+            Line::from(vec![
+                Span::styled(" language: ", theme.secondary()),
+                Span::styled(language_text, theme.primary()),
+                Span::styled("  (tab to cycle)", theme.muted()),
+            ]),
             Line::styled(
                 " e.g. abc351 (contest) or abc351_a (task)".to_owned(),
                 theme.muted(),
@@ -225,6 +235,13 @@ pub(crate) fn render_variant_picker(
             "—" => theme.muted(),
             _ => ratatui::style::Style::default().fg(ratatui::style::Color::Yellow),
         };
+        let state_marker = if !row.created {
+            "  (new — enter fetches)"
+        } else if is_current {
+            "  (current)"
+        } else {
+            ""
+        };
         lines.push(Line::from(vec![
             Span::styled(format!("{marker} "), theme.accent()),
             Span::styled(
@@ -237,10 +254,7 @@ pub(crate) fn render_variant_picker(
             ),
             Span::styled(format!("{source:<10}"), theme.muted()),
             Span::styled(format!(" {}", row.badge), badge_style),
-            Span::styled(
-                if is_current { "  (current)" } else { "" }.to_owned(),
-                theme.muted(),
-            ),
+            Span::styled(state_marker.to_owned(), theme.muted()),
         ]));
     }
     frame.render_widget(
@@ -249,7 +263,7 @@ pub(crate) fn render_variant_picker(
     );
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(
-            " ↑↓ move · enter select · esc close ".to_owned(),
+            " ↑↓ move · enter select/fetch · esc close ".to_owned(),
             theme.muted(),
         )))
         .alignment(Alignment::Center),

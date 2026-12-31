@@ -231,7 +231,7 @@ fn watch_join_fires_job_at_start() {
     assert!(
         s.pending_jobs
             .iter()
-            .any(|j| matches!(j, Job::Join { target } if target == "abc490"))
+            .any(|j| matches!(j, Job::Join { target, .. } if target == "abc490"))
     );
 }
 

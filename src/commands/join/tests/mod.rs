@@ -401,4 +401,5 @@ fn standalone_root_rejects_foreign_contest_join() {
 mod preflight;
 mod python;
 mod rust_env;
+mod selection;
 mod template;

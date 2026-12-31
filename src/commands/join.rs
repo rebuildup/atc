@@ -268,7 +268,11 @@ fn join_target_inner(
     } else {
         None
     };
-    commit_joins(root, pending, contest_env.as_ref(), Some(runtime))
+    // `variant` stays `Option`: `None` means the join carried no
+    // explicit `--language`, so the commit resolves the workspace
+    // default for materialization *without* recording a selection
+    // (design doc §0.1/§0.2).
+    commit_joins(root, pending, contest_env.as_ref(), variant)
 }
 
 /// Shared legacy-layout refusal for [`join_target`] and

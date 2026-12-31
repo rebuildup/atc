@@ -46,12 +46,15 @@ fail-closed で報告する(全問題走査を軽く保つため)。
 `selections.json` は results/activities と同じローカル状態とする。
 解釈できない値・存在しない問題キーは未設定として扱い、選択は
 安全性の根拠ではない(実際の plan 検証が submit を守る)。
+書き込みは workspace lock 配下の read-modify-write とし、並行する
+CLI/TUI の別問題への明示選択が互いの記録を失わないようにする。
 
 variant 解決の優先順位:
 
 1. 明示指定(selector の `@<runtime>` 接尾辞、`--runtime` フラグ、
-   TUI の variant 選択)を最優先とし、単一問題への明示選択は
-   `selections.json` に永続化する。
+   単一問題への `atc join --language`、TUI の variant 選択)を
+   最優先とし、単一問題への明示選択は `selections.json` に
+   永続化する。
 2. `selections.json` に有効な値があればそれを使う。ソース削除等で
    利用不可なら未設定として次へ進む。
 3. 利用可能 variant が1系統だけならそれを使う。`.py` のみの問題は
@@ -77,6 +80,10 @@ root `config.json` の `runtime` は新規解答の既定値に役割を限定
   その variant のソースを追加生成し、既存ソース・ケース・他
   variant の結果を保全する。同一 variant の再 join は従来どおり
   ケース更新のみ。`--language` は init と同じ綴りを使う。
+  単一問題への `--language` 指定 join が成功すると、その variant
+  を `selections.json` の選択として記録し(§0.1)、続く引数なしの
+  `test`/`submit`/TUI 操作は言語を再指定しない。コンテスト一括
+  join と `--language` 省略時は既存の個別選択を書き換えない。
 - contest project は Rust variant を1つでも持てば §5 の Cargo
   package 契約を持ち、Python variant のみなら Cargo ファイルを
   要求も生成もしない。同一 contest 内で `a.rs` と `b.py` が
@@ -145,12 +152,19 @@ root `config.json` の `runtime` は新規解答の既定値に役割を限定
 
 - TUI の問題行は選択 variant の badge(runtime)と判定を表示し、
   variant picker で利用可能 variant と各判定を一覧・選択できる
-  (選択は `selections.json` に永続化)。保存時テストは保存
+  (選択は `selections.json` に永続化)。picker は未作成の言語
+  variant も列挙し、選ぶと join core でその variant のソースを
+  取得してから選択する — 既存問題への別言語追加を TUI だけで
+  完遂できる。Join オーバーレイは取得時に言語
+  (`rust`/`python`/`pypy`/workspace 既定)を選べ、単一問題の取得は
+  CLI と同じく `selections.json` に記録する。保存時テストは保存
   されたソースが属する variant を対象にする。
 - TUI は選択問題の解答ソースを設定済みエディターで開く操作を
   提供する(`$VISUAL`/`$EDITOR`、未設定時は OS 既定の起動方法)。
   問題ページを開く `o` とは別経路とし、daemon・常駐機構は
-  増やさない。
+  増やさない。variant を解決できない問題では任意の
+  Rust/Python へフォールバックせず、variant picker を開いて
+  選択を案内する。
 - 設定 overlay の `runtime` 行は「新規解答の既定 runtime」を
   編集するものに変わり、既存問題の variant を一括変更しない。
   `language` override の既存契約は不変。
@@ -265,7 +279,7 @@ help を表示する。
 | `atc login [--show-pairing-url]` | AtCoder ログイン | ブラウザーを開いて操作を待つ。手動ペアリング URL は明示オプション時のみ表示し、活動記録には保存しない。完了時はアカウント名を表示 |
 | `atc extension` | 拡張 export | 同梱 MV3 拡張を `.atc/browser-extension/` へ書き出しパスを表示。login・ネットワーク不要。`atc login` と同一の export 処理。`--json` は `{path, files}` |
 | `atc logout` | 資格情報破棄 | 削除した credential の種別のみ表示 |
-| `atc join <target> [--language rust\|python\|pypy]` | 問題準備 | target はコンテスト ID(`abc350`)・問題参照(`abc350_a`)・task URL・問題 URL。collection cwd で実行し `<root>/<contest>/` の独立パッケージを生成/更新(§5)。`--language` は問題の variant を明示し、省略時は root runtime が既定(§0.1, §0.2)。コンテスト指定で配下全問題を一括準備。終了済みコンテストは `/register` POST を投げず practice として扱う(§5)。次は `atc test` と案内 |
+| `atc join <target> [--language rust\|python\|pypy]` | 問題準備 | target はコンテスト ID(`abc350`)・問題参照(`abc350_a`)・task URL・問題 URL。collection cwd で実行し `<root>/<contest>/` の独立パッケージを生成/更新(§5)。`--language` は問題の variant を明示し、省略時は root runtime が既定(§0.1, §0.2)。単一問題への `--language` 指定が成功するとその variant が `selections.json` に記録され、コンテスト一括・言語省略では既存の個別選択を変えない。コンテスト指定で配下全問題を一括準備。終了済みコンテストは `/register` POST を投げず practice として扱う(§5)。次は `atc test` と案内 |
 | `atc get [problem]` | 再取得 | `cases/` サンプルと `problem.json` 制約の更新。`src/<label>.<ext>`・ユーザーケースは保持。差分があれば変更ファイル一覧 |
 | `atc test [problem] [--runtime rust\|python\|pypy] [--case N] [--timeout SEC] [--verbose\|--list]` | ローカルテスト | ファイル名つきの判定一覧と全失敗の入力・期待出力・stdout・stderr・再実行コマンド。単独ケースまたは `--verbose` は成功分も表示し、`--list` は実行・結果更新なしで入出力を表示。選択問題の選択 variant を実行し(§0.1)、`--runtime` は variant を明示・絞り込む。実行系は variant で分かれる: Rust は contest project 内で `cargo build --bin <label>`、Python/PyPy は構文確認のうえ各ケースをその runtime の interpreter の個別プロセスで実行(§0.3)。既定 timeout 30 秒 |
 | `atc test [problem] --prepare [--dependencies-only]` | 競技前のビルド準備 | 選択した 1 問題をテストと同じ実行系で準備。Rust は選択した 1 問題をテストと同じ Cargo 設定でビルドし、依存のみを指定した collection では選択済み Rust 環境から生成した一時パッケージをビルド、問題指定時とコンテスト内では `cargo fetch` を実行。Python/PyPy は選択ソースの構文確認のみで、`--dependencies-only` は適用外(§0.3) |
@@ -998,10 +1012,14 @@ release-3.2.0 での契約変更:
   自動テストを実行する。セッション開始時は毎回未許可とする。
 - 問題行は選択 variant の badge(runtime)とその判定を表示し、
   variant picker で利用可能 variant と各判定を一覧・選択できる
-  (選択は `selections.json` に永続化、§0.1/§0.6)。保存時テスト・
-  submit は保存/選択された variant を対象にする。選択問題の解答
-  ソースを設定済みエディターで開く操作を提供する
-  (`$VISUAL`/`$EDITOR`、未設定時は OS 既定、§0.6)。
+  (選択は `selections.json` に永続化、§0.1/§0.6)。picker は未作成の
+  言語 variant も列挙し、選択すると join core でそのソースを取得
+  してから選択を記録する。Join オーバーレイは取得時に言語を選べる
+  (§0.6)。保存時テスト・submit は保存/選択された variant を対象に
+  する。選択問題の解答ソースを設定済みエディターで開く操作を提供
+  する(`$VISUAL`/`$EDITOR`、未設定時は OS 既定、§0.6)。variant を
+  解決できない場合は picker で選択を案内し、任意の variant へは
+  フォールバックしない。
 - 複数問題のテストでは問題単位で判定を表示・保存してから次の問題を
   ビルドする。ビルド・実行・全体の経過時間を表示し、JSON には
   ケースごとの入力読込・起動・終了待ち・出力回収時間も含める。
@@ -1047,8 +1065,10 @@ release-3.2.0 での契約変更:
   提出言語は新既定へ戻る。
 - **Command Palette**(`Ctrl+P` / `:`): fuzzy 検索・カテゴリタグ・
   全操作へのジャンプ。
-- Modal: Join、Submit Confirm(未 PASS 時は警告バッジ)、Doctor、
-  Help。
+- Modal: Join(対象と取得言語を入力。言語は `Tab` で
+  既定/`rust`/`python`/`pypy` を巡回し、単一問題では CLI の
+  `--language` と同じく選択を `selections.json` に記録する)、
+  Submit Confirm(未 PASS 時は警告バッジ)、Doctor、Help。
 
 ### 8.5 コンテスト認識と問題メタデータ
 
