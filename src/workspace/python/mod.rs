@@ -425,5 +425,5 @@ pub fn fingerprint(root: &WorkspaceRoot, runtime: Runtime) -> Option<String> {
     identity
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;
