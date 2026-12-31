@@ -444,3 +444,6 @@ fn case_folded_label_twins_are_ambiguous_not_first_match() {
         assert_eq!(p[0].label, "A");
     }
 }
+
+#[path = "runtime_tests.rs"]
+mod runtime_tests;

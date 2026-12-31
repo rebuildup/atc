@@ -10,6 +10,7 @@ use crate::commands::emit;
 use crate::error::{Result, io};
 use crate::ui::{Spinner, Style, Ui};
 use crate::workspace::ProblemRef;
+use crate::workspace::runtime::Runtime;
 
 use super::cases::CollectedCases;
 use super::engine::{Verdict, diff};
@@ -43,8 +44,15 @@ pub(super) fn filename(path: &Path) -> String {
         .into_owned()
 }
 
-pub(super) fn rerun(problem: &ProblemRef, case: usize) -> String {
-    format!("atc test {} --case {case}", problem.key())
+/// Rerun hint bound to the tested variant: the `@<runtime>` suffix
+/// makes the command reproduce the same answer variant even when
+/// the problem's sources are ambiguous (design doc §0.1).
+pub(super) fn rerun(problem: &ProblemRef, runtime: Runtime, case: usize) -> String {
+    format!(
+        "atc test {}@{} --case {case}",
+        problem.key(),
+        runtime.as_str()
+    )
 }
 
 pub(super) fn render(ui: Ui, report: &TestReport, detail: bool, timeout: Duration, json: bool) {
@@ -200,14 +208,15 @@ pub(super) fn list(
     json: bool,
 ) -> Result<()> {
     let mut listed = Vec::new();
-    for (problem, pairs) in sets {
+    for (target, pairs) in sets {
+        let problem = &target.problem;
         for (index, (input, expected)) in pairs.iter().enumerate() {
             let input_file = filename(input);
             let input = fs::read(input).map_err(|e| io(input, e))?;
             let input = String::from_utf8_lossy(&input);
             let expected = fs::read_to_string(expected).map_err(|e| io(expected, e))?;
             let case = case.unwrap_or(index + 1);
-            let cmd = rerun(problem, case);
+            let cmd = rerun(problem, target.runtime, case);
             if json {
                 listed.push(json!({
                     "contest": problem.contest(), "task": problem.task(), "label": problem.label,

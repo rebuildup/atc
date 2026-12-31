@@ -16,7 +16,7 @@ use crate::error::{AppError, Result, io};
 use crate::state::WorkspaceRoot;
 
 /// The runtime recorded in `.atc/config.json`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Runtime {
     /// Rust/Cargo backend (`src/<label>.rs`).
     Rust,

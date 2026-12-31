@@ -12,6 +12,8 @@ use crate::commands::test::cases::{CasePair, collect_cases};
 use crate::error::{AppError, Result, io};
 use crate::state::WorkspaceRoot;
 use crate::workspace::ProblemRef;
+use crate::workspace::runtime::Runtime;
+use crate::workspace::variant::VariantRequest;
 
 use super::{TestResultFile, read_results};
 use crate::commands::test::engine::CaseReport;
@@ -56,19 +58,23 @@ fn hash_file(hash: &mut Context, path: &Path) -> Result<(Vec<u8>, SystemTime)> {
 
 fn snapshot_with_env(
     problem: &ProblemRef,
+    runtime: Runtime,
     expected_source: Option<&str>,
     env: Option<&str>,
 ) -> Result<Snapshot> {
     problem.verify_files()?;
     let pairs = collect_cases(problem, None)?;
-    snapshot_pairs(problem, expected_source, &pairs, env)
+    snapshot_pairs(problem, runtime, expected_source, &pairs, env)
 }
 
 /// `env` is the Python interpreter identity (design doc §0.4); `None`
 /// for Rust keeps the pre-v3.5.0 fingerprint format so existing
-/// results stay valid.
+/// results stay valid. `runtime` selects which variant source is
+/// hashed — the fingerprint binds the executed variant's
+/// `src/<label>.<ext>`, never a sibling variant (design doc §0.1).
 fn snapshot_pairs(
     problem: &ProblemRef,
+    runtime: Runtime,
     expected_source: Option<&str>,
     pairs: &[CasePair],
     env: Option<&str>,
@@ -76,10 +82,14 @@ fn snapshot_pairs(
     let mut hash = Context::new(&SHA256);
     hash_part(&mut hash, b"atc test inputs v1");
     hash_part(&mut hash, problem.key().as_bytes());
+    // The variant runtime needs no explicit hash part: the hashed
+    // source filename (`a.rs`/`a.py`) and the interpreter identity
+    // already differ per variant, keeping the v3.5.0 fingerprint
+    // contract (design doc §0.5).
     if let Some(env) = env {
         hash_part(&mut hash, env.as_bytes());
     }
-    let (source, modified) = hash_file(&mut hash, &problem.source_path())?;
+    let (source, modified) = hash_file(&mut hash, &problem.source_path_for(runtime))?;
     if expected_source.is_some_and(|expected| expected.as_bytes() != source) {
         return Err(AppError::usage(
             "solution changed while checking local tests",
@@ -107,6 +117,9 @@ fn snapshot_pairs(
 
 pub(crate) struct TestAttempt {
     pub(super) problem: ProblemRef,
+    /// The variant runtime the cases ran under (design doc §0.1) —
+    /// bound into the source hash and the interpreter identity.
+    pub(super) runtime: Runtime,
     before: Option<Snapshot>,
     started_at_ms: u64,
     only_case: Option<usize>,
@@ -116,12 +129,14 @@ pub(crate) struct TestAttempt {
 impl TestAttempt {
     #[cfg(test)]
     pub(crate) fn begin(problem: &ProblemRef, only_case: Option<usize>) -> Self {
+        let runtime = crate::workspace::variant::selected(problem).unwrap_or(Runtime::Rust);
         let pairs = collect_cases(problem, only_case).unwrap_or_default();
-        Self::begin_cases(problem, only_case, &pairs, None)
+        Self::begin_cases(problem, runtime, only_case, &pairs, None)
     }
 
     pub(crate) fn begin_cases(
         problem: &ProblemRef,
+        runtime: Runtime,
         only_case: Option<usize>,
         pairs: &[CasePair],
         env: Option<String>,
@@ -129,13 +144,14 @@ impl TestAttempt {
         let started_at_ms = crate::activity::now_ms();
         Self {
             problem: problem.clone(),
+            runtime,
             before: if only_case.is_none() {
                 problem
                     .verify_files()
-                    .and_then(|()| snapshot_pairs(problem, None, pairs, env.as_deref()))
+                    .and_then(|()| snapshot_pairs(problem, runtime, None, pairs, env.as_deref()))
                     .ok()
             } else {
-                snapshot_with_env(problem, None, env.as_deref()).ok()
+                snapshot_with_env(problem, runtime, None, env.as_deref()).ok()
             },
             started_at_ms,
             only_case,
@@ -162,7 +178,7 @@ impl TestAttempt {
         // an environment change even when every case file is
         // untouched (#957).
         let env_changed = self.env != env_now;
-        let after = snapshot_with_env(&self.problem, None, env_now.as_deref()).ok();
+        let after = snapshot_with_env(&self.problem, self.runtime, None, env_now.as_deref()).ok();
         let changed = env_changed || (self.before.is_some() && self.before != after);
         let stable = after.filter(|after| {
             self.before.as_ref() == Some(after)
@@ -269,22 +285,41 @@ impl TestStatus {
     }
 }
 
+/// The variant runtime `variant::resolve` picks for `problem` under
+/// the default request (selections.json → single-family default),
+/// or `None` when the variant is ambiguous or has no source — such
+/// a problem can never verify a recorded result.
+fn variant_runtime(project: &WorkspaceRoot, problem: &ProblemRef) -> Option<Runtime> {
+    crate::workspace::variant::resolve(project, problem, VariantRequest::default()).ok()
+}
+
 /// Interpreter identity bound into Python test fingerprints
-/// (design doc §0.4); `None` for Rust-family problems.
-pub(crate) fn env_identity(project: &WorkspaceRoot, problem: &ProblemRef) -> Option<String> {
-    if crate::workspace::package_family(&problem.package)
-        != Some(crate::workspace::runtime::Family::Python)
-    {
+/// (design doc §0.4) for one explicit variant `runtime`; `None` for
+/// the Rust family.
+pub(crate) fn env_identity_for(project: &WorkspaceRoot, runtime: Runtime) -> Option<String> {
+    if runtime.family() != crate::workspace::runtime::Family::Python {
         return None;
     }
-    let runtime = crate::workspace::runtime::resolve(project).ok()?;
     crate::workspace::python::fingerprint(project, runtime)
 }
 
-pub(crate) fn submission_test_status(
+/// Interpreter identity bound into Python test fingerprints
+/// (design doc §0.4) under the problem's *resolved* variant;
+/// `None` for Rust-family variants and unresolvable variants.
+#[cfg(all(test, unix))]
+pub(crate) fn env_identity(project: &WorkspaceRoot, problem: &ProblemRef) -> Option<String> {
+    let runtime = variant_runtime(project, problem)?;
+    env_identity_for(project, runtime)
+}
+
+/// Result status for an explicitly pinned variant `runtime` — the
+/// submit plan's runtime, never a re-resolution that could disagree
+/// with the plan (design doc §0.4).
+pub(crate) fn submission_test_status_for(
     project: &WorkspaceRoot,
     problem: &ProblemRef,
     source: &str,
+    runtime: Runtime,
 ) -> TestStatus {
     let Some(result) = read_results(project, problem.contest(), problem.task())
         .filter(|result| result.problem == problem.key())
@@ -292,7 +327,19 @@ pub(crate) fn submission_test_status(
     else {
         return TestStatus::Unverified;
     };
-    result.status(project, problem, Some(source))
+    result.status_with_runtime(project, problem, Some(source), runtime)
+}
+
+#[cfg(test)]
+pub(crate) fn submission_test_status(
+    project: &WorkspaceRoot,
+    problem: &ProblemRef,
+    source: &str,
+) -> TestStatus {
+    let Some(runtime) = variant_runtime(project, problem) else {
+        return TestStatus::Unverified;
+    };
+    submission_test_status_for(project, problem, source, runtime)
 }
 
 impl TestResultFile {
@@ -302,12 +349,35 @@ impl TestResultFile {
         problem: &ProblemRef,
         source: Option<&str>,
     ) -> TestStatus {
+        self.status_inner(project, problem, source, variant_runtime(project, problem))
+    }
+
+    /// Status under an explicit variant runtime (submit plan path);
+    /// a stored result from another variant fails the fingerprint
+    /// check and reports `Stale`, never `Full`.
+    pub(crate) fn status_with_runtime(
+        &self,
+        project: &WorkspaceRoot,
+        problem: &ProblemRef,
+        source: Option<&str>,
+        runtime: Runtime,
+    ) -> TestStatus {
+        self.status_inner(project, problem, source, Some(runtime))
+    }
+
+    fn status_inner(
+        &self,
+        project: &WorkspaceRoot,
+        problem: &ProblemRef,
+        source: Option<&str>,
+        runtime: Option<Runtime>,
+    ) -> TestStatus {
         let Some(provenance) = &self.provenance else {
             return TestStatus::Unverified;
         };
-        let env = env_identity(project, problem);
-        if let Some(fingerprint) = &provenance.fingerprint
-            && !snapshot_with_env(problem, source, env.as_deref())
+        let env = runtime.and_then(|runtime| env_identity_for(project, runtime));
+        if let (Some(runtime), Some(fingerprint)) = (runtime, &provenance.fingerprint)
+            && !snapshot_with_env(problem, runtime, source, env.as_deref())
                 .is_ok_and(|input| &input.fingerprint == fingerprint)
         {
             return TestStatus::Stale;

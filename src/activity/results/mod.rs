@@ -20,7 +20,13 @@ use crate::workspace::ProblemRef;
 
 mod provenance;
 use provenance::TestProvenance;
-pub(crate) use provenance::{TestAttempt, TestStatus, env_identity, submission_test_status};
+#[cfg(all(test, unix))]
+pub(crate) use provenance::env_identity;
+#[cfg(test)]
+pub(crate) use provenance::submission_test_status;
+pub(crate) use provenance::{
+    TestAttempt, TestStatus, env_identity_for, submission_test_status_for,
+};
 
 /// Submission history kept per problem.
 const SUBMIT_CAP: usize = 10;
@@ -164,7 +170,10 @@ pub(crate) fn record_test(
                 ..ProblemResults::default()
             });
         let cases = by_key.remove(&key).unwrap_or_default();
-        let env_now = env_identity(project, problem);
+        // Re-resolve the interpreter identity for the variant this
+        // attempt actually ran — a mid-run interpreter/config change
+        // fails closed to `Stale` (#957, design doc §0.1).
+        let env_now = env_identity_for(project, attempt.runtime);
         let Some(provenance) = attempt.finish(&cases, results.test.as_ref(), env_now) else {
             continue;
         };

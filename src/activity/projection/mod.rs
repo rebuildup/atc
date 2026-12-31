@@ -91,7 +91,7 @@ pub(crate) fn project_state(project: &WorkspaceRoot) -> Value {
         .map(|problems| {
             problems
                 .into_iter()
-                .map(|problem| (problem.key(), problem))
+                .map(|selected| (selected.problem.key(), selected.problem))
                 .collect()
         })
         .unwrap_or_default();

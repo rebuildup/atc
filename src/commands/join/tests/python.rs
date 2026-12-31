@@ -1,6 +1,7 @@
-//! Python/PyPy commit-phase contract tests (design doc §0.1–§0.2):
-//! Cargo-free materialization, family-mismatch refusal, and the
-//! evidence-free package deferral — all through the same
+//! Python/PyPy commit-phase contract tests (design doc §0.1–§0.2,
+//! §0.3): Cargo-free materialization, per-problem variant coexistence
+//! (a `.py` package does not block a Rust join and vice versa), and
+//! the evidence-free package deferral — all through the same
 //! [`commit_joins`] core the CLI and TUI share.
 
 use std::fs;
@@ -91,26 +92,37 @@ fn python_join_into_existing_python_package_keeps_sources() {
 }
 
 #[test]
-fn rust_workspace_refuses_python_package() {
+fn rust_join_adds_a_rust_variant_beside_python_sources() {
+    // §0.3: the root `runtime` only defaults *new* answers. A
+    // package holding `.py` sources does not block a Rust join —
+    // the contest package may carry both variants (design doc §5).
     let (_dir, root) = temp_root();
-    python_package(&root, "abc351");
-    let err = commit_joins(&root, pending_problem("abc351", "abc351_a", "a"))
-        .expect_err("python package in rust workspace must be refused");
-    assert!(err.to_string().contains("Python"), "{err}");
-    assert!(!root.root.join("abc351/src/a.rs").exists());
+    let contest = python_package(&root, "abc351");
+    commit_joins(&root, pending_problem("abc351", "abc351_a", "a"))
+        .expect("mixed-family package accepts a rust join");
+    assert!(contest.join("src/a.rs").is_file());
+    assert!(contest.join("Cargo.toml").is_file());
+    assert_eq!(
+        fs::read_to_string(contest.join("src/b.py")).expect("b.py"),
+        "print(1)\n"
+    );
 }
 
 #[test]
-fn python_workspace_refuses_rust_package() {
+fn python_join_adds_a_python_variant_beside_rust_sources() {
     let (_dir, root) = python_root();
     let contest = package_dir(&root.root, "abc351");
     write_problem(&contest.join("cases/a"), "abc351", "abc351_a");
     fs::create_dir_all(contest.join("src")).expect("mkdir src");
     fs::write(contest.join("src/a.rs"), "fn main() {}\n").expect("src/a.rs");
-    let err = commit_joins(&root, pending_problem("abc351", "abc351_b", "b"))
-        .expect_err("rust package in python workspace must be refused");
-    assert!(err.to_string().contains("Rust"), "{err}");
-    assert!(!contest.join("src/b.py").exists());
+    let joined = commit_joins(&root, pending_problem("abc351", "abc351_b", "b"))
+        .expect("mixed-family package accepts a python join");
+    assert!(joined[0].scaffold);
+    assert!(contest.join("src/b.py").is_file());
+    assert_eq!(
+        fs::read_to_string(contest.join("src/a.rs")).expect("a.rs"),
+        "fn main() {}\n"
+    );
 }
 
 #[test]

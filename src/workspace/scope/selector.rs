@@ -2,15 +2,19 @@
 //! the scope's problem universe (design doc §5.3).
 
 use crate::error::{AppError, Result};
+use crate::workspace::runtime::{Family, Runtime};
+use crate::workspace::variant::VariantRequest;
 
 use super::super::{ContestProject, ProblemRef};
+use super::SelectedProblem;
 
 /// Resolves `selector` against the scope's problem universe.
 ///
 /// Forms, in order:
 ///
 /// 1. `src/<label>.<ext>` / `<contest>/src/<label>.<ext>` — solution
-///    source paths (scope-relative or collection-qualified).
+///    source paths (scope-relative or collection-qualified); the
+///    extension is a variant *family* hint (§0.2).
 /// 2. `contest/label` — package directory + case label.
 /// 3. `contest/task` — the compound official identity
 ///    ([`ProblemRef::key`]); also resolves renamed standalone
@@ -19,10 +23,15 @@ use super::super::{ContestProject, ProblemRef};
 /// 5. Contest package name — every problem of that contest.
 /// 6. Bare label — unique match within the universe; several contests
 ///    offering the same label is an ambiguity error, never a guess.
+///
+/// Any problem selector may carry an `@<runtime>` suffix
+/// (`contest/task@pypy`, `abc350_a@rust`, `a@python`,
+/// `src/a.py@pypy`): it is the explicit variant request of design
+/// doc §0.1 rule 1 and is carried on the result for persistence.
 pub(super) fn resolve(
     contests: &[(ContestProject, Vec<ProblemRef>)],
     selector: &str,
-) -> Result<Vec<ProblemRef>> {
+) -> Result<Vec<SelectedProblem>> {
     // Windows path spellings (`src\a.rs`, `<contest>\src\a.rs`)
     // normalize to the `/` forms before matching; no other selector
     // form can contain a backslash.
@@ -37,11 +46,27 @@ pub(super) fn resolve(
         ));
     }
 
+    let (selector, explicit) = split_runtime_suffix(selector)?;
+    let request = VariantRequest {
+        explicit,
+        family: None,
+    };
+
     if let Some(problems) = resolve_source_selector(contests, selector)? {
-        return Ok(problems);
+        // Source-path selectors already carry the extension family
+        // hint; merge the explicit `@<runtime>` request on top.
+        return Ok(problems
+            .into_iter()
+            .map(|mut item| {
+                if item.request.explicit.is_none() {
+                    item.request.explicit = explicit;
+                }
+                item
+            })
+            .collect());
     }
     if selector.contains('/') {
-        return resolve_slash_selector(contests, selector);
+        return resolve_slash_selector(contests, selector).map(|p| with_request(p, request));
     }
 
     // Official task id: globally unique, matched verbatim.
@@ -51,7 +76,7 @@ pub(super) fn resolve(
         .filter(|p| p.info.task == selector)
         .collect();
     match task_matches.len() {
-        1 => return Ok(task_matches),
+        1 => return Ok(with_request(task_matches, request)),
         n if n > 1 => {
             return Err(ambiguous(selector, &task_matches));
         }
@@ -70,7 +95,7 @@ pub(super) fn resolve(
         .collect();
     match contest_matches.as_slice() {
         [] => {}
-        [problems] => return Ok((*problems).clone()),
+        [problems] => return Ok(with_request((*problems).clone(), request)),
         _ => {
             let all: Vec<ProblemRef> = contest_matches
                 .iter()
@@ -91,9 +116,41 @@ pub(super) fn resolve(
             "unknown problem `{selector}`; joined: {}",
             joined_list(contests)
         ))),
-        [only] => Ok(vec![only.clone()]),
+        [only] => Ok(with_request(vec![only.clone()], request)),
         _ => Err(ambiguous(selector, &label_matches)),
     }
+}
+
+/// Attaches the selector's variant request to every resolved
+/// problem. Source-path selectors additionally carry the extension
+/// as a family hint.
+fn with_request(problems: Vec<ProblemRef>, request: VariantRequest) -> Vec<SelectedProblem> {
+    problems
+        .into_iter()
+        .map(|problem| SelectedProblem { problem, request })
+        .collect()
+}
+
+/// Splits a trailing `@<runtime>` off `selector`. `@` cannot appear
+/// in any other selector form (labels, task ids, and package names
+/// are all safe components), so every `@` introduces the variant
+/// suffix; an unparseable runtime is a usage error naming the valid
+/// spellings — never a literal-match fallback.
+fn split_runtime_suffix(selector: &str) -> Result<(&str, Option<Runtime>)> {
+    let Some((head, tail)) = selector.rsplit_once('@') else {
+        return Ok((selector, None));
+    };
+    if head.is_empty() || tail.is_empty() {
+        return Err(AppError::usage(format!(
+            "malformed problem selector `{selector}`; `@<runtime>` must follow a problem selector (`rust`, `python`, or `pypy`)"
+        )));
+    }
+    let runtime = Runtime::parse(tail).map_err(|_| {
+        AppError::usage(format!(
+            "unknown runtime `{tail}` in selector `{selector}`; use `@rust`, `@python`, or `@pypy`"
+        ))
+    })?;
+    Ok((head, Some(runtime)))
 }
 
 /// Source-path selectors: `src/<label>.<ext>` resolves by label
@@ -101,42 +158,61 @@ pub(super) fn resolve(
 /// narrowed to one package; at collection scope several contests may
 /// offer the same label — ambiguity rules match the bare-label
 /// form), and `<contest>/src/<label>.<ext>` additionally pins the
-/// package. `.rs` and `.py` are both accepted — the workspace
-/// runtime keeps a single source family, so the extension never
-/// changes identity (design doc §0.2). Returns `Ok(None)` for
-/// selectors that are not source paths so the other forms can try.
+/// package. `.rs` and `.py` are both accepted; the extension becomes
+/// a variant *family* hint (design doc §0.2) rather than changing
+/// problem identity. Returns `Ok(None)` for selectors that are not
+/// source paths so the other forms can try.
 fn resolve_source_selector(
     contests: &[(ContestProject, Vec<ProblemRef>)],
     selector: &str,
-) -> Result<Option<Vec<ProblemRef>>> {
+) -> Result<Option<Vec<SelectedProblem>>> {
     let trimmed = selector.trim_start_matches("./");
     let ext = trimmed
         .get(trimmed.len().saturating_sub(3)..)
         .filter(|suffix| suffix.eq_ignore_ascii_case(".rs") || suffix.eq_ignore_ascii_case(".py"));
-    if ext.is_none() {
+    let Some(ext) = ext else {
         return Ok(None);
-    }
+    };
+    let family = if ext.eq_ignore_ascii_case(".rs") {
+        Family::Rust
+    } else {
+        Family::Python
+    };
     let path = &trimmed[..trimmed.len() - 3];
     let parts: Vec<&str> = path.split('/').collect();
     // The `src` path element folds case like the label and the
     // `.rs` suffix — `Src/a.rs` names the same slot as `src/a.rs`.
-    match parts.as_slice() {
+    let problems = match parts.as_slice() {
         [head, label] if head.eq_ignore_ascii_case("src") => {
             let matches = label_matches(contests, label);
             match matches.as_slice() {
-                [] => Err(AppError::usage(format!(
-                    "unknown problem `{selector}`; joined: {}",
-                    joined_list(contests)
-                ))),
-                [only] => Ok(Some(vec![only.clone()])),
-                _ => Err(ambiguous(selector, &matches)),
+                [] => {
+                    return Err(AppError::usage(format!(
+                        "unknown problem `{selector}`; joined: {}",
+                        joined_list(contests)
+                    )));
+                }
+                [only] => vec![only.clone()],
+                _ => return Err(ambiguous(selector, &matches)),
             }
         }
         [contest, middle, label] if middle.eq_ignore_ascii_case("src") => {
-            resolve_path_selector(contests, contest, label, selector).map(Some)
+            resolve_path_selector(contests, contest, label, selector)?
         }
-        _ => Ok(None),
-    }
+        _ => return Ok(None),
+    };
+    Ok(Some(
+        problems
+            .into_iter()
+            .map(|problem| SelectedProblem {
+                problem,
+                request: VariantRequest {
+                    explicit: None,
+                    family: Some(family),
+                },
+            })
+            .collect(),
+    ))
 }
 
 /// Problems whose label matches `label` (case-insensitive — the

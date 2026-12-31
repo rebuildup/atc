@@ -12,30 +12,30 @@ use crate::error::{AppError, Result, io};
 use crate::workspace::ProblemRef;
 use crate::workspace::compare_case_inputs;
 
-use super::SkippedTarget;
+use super::{SkippedTarget, TestTarget};
 
-/// All targets' case pairs: `(problem, (input, expected) cases)`.
+/// All targets' case pairs: `(target, (input, expected) cases)`.
 pub(crate) type CasePair = (PathBuf, PathBuf);
-pub(super) type CollectedCases = Vec<(ProblemRef, Vec<CasePair>)>;
+pub(super) type CollectedCases = Vec<(TestTarget, Vec<CasePair>)>;
 
 /// Collects case pairs for every target. With several targets a
 /// collection failure skips that problem (recorded in `skipped`);
 /// a lone target keeps the immediate error.
 pub(super) fn collect_all_cases(
-    targets: &[ProblemRef],
+    targets: &[TestTarget],
     only_case: Option<usize>,
     multi: bool,
     phase: &(dyn Fn(&str) + Sync),
 ) -> Result<(CollectedCases, Vec<SkippedTarget>)> {
     let mut case_sets = Vec::with_capacity(targets.len());
     let mut skipped = Vec::new();
-    for problem in targets {
-        match collect_cases(problem, only_case) {
-            Ok(cases) => case_sets.push((problem.clone(), cases)),
+    for target in targets {
+        match collect_cases(&target.problem, only_case) {
+            Ok(cases) => case_sets.push((target.clone(), cases)),
             Err(err) if multi => {
-                phase(&format!("skipping {}: {err}", problem.display()));
+                phase(&format!("skipping {}: {err}", target.problem.display()));
                 skipped.push(SkippedTarget {
-                    problem: problem.clone(),
+                    problem: target.problem.clone(),
                     reason: err.to_string(),
                 });
             }

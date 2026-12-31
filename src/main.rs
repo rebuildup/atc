@@ -63,33 +63,52 @@ fn main() {
         Command::Login { show_pairing_url } => commands::login::run(show_pairing_url, json),
         Command::Extension => commands::extension::run(json),
         Command::Logout => commands::logout::run(json),
-        Command::Join { target } => commands::join::run(&target, json),
+        Command::Join { target, language } => {
+            commands::join::run(&target, language.as_deref(), json)
+        }
         Command::Get { problem } => commands::get::run(problem.as_deref(), json),
         Command::Test {
             problem,
-            prepare: true,
+            prepare,
             dependencies_only,
-            ..
-        } => commands::test::prepare::run(problem.as_deref(), dependencies_only, json),
-        Command::Test {
-            problem,
             case,
             timeout,
             verbose,
             list,
-            ..
-        } => {
-            if list {
-                commands::test::list(problem.as_deref(), case, json)
+            runtime,
+        } => parse_runtime(runtime.as_deref()).and_then(|runtime| {
+            if prepare {
+                commands::test::prepare::run(problem.as_deref(), dependencies_only, runtime, json)
+            } else if list {
+                commands::test::list(problem.as_deref(), case, json, runtime)
             } else {
-                commands::test::run(problem.as_deref(), case, timeout, verbose, json)
+                commands::test::run(problem.as_deref(), case, timeout, verbose, json, runtime)
             }
-        }
-        Command::Submit { problem, language } => {
-            commands::submit::run(problem.as_deref(), language.as_deref(), json)
-        }
+        }),
+        Command::Submit {
+            problem,
+            language,
+            runtime,
+        } => parse_runtime(runtime.as_deref()).and_then(|runtime| {
+            commands::submit::run(problem.as_deref(), language.as_deref(), runtime, json)
+        }),
     };
     exit_on(result);
+}
+
+/// Parses a `--runtime`/`--language` variant flag; clap's value
+/// parser already restricts the spelling, so this only maps the
+/// accepted strings onto [`Runtime`].
+fn parse_runtime(value: Option<&str>) -> Result<Option<workspace::runtime::Runtime>> {
+    value
+        .map(|value| {
+            workspace::runtime::Runtime::parse(value).map_err(|_| {
+                error::AppError::usage(format!(
+                    "unknown runtime `{value}`; use `rust`, `python`, or `pypy`"
+                ))
+            })
+        })
+        .transpose()
 }
 
 fn exit_on(result: Result<()>) {
@@ -102,18 +121,21 @@ fn exit_on(result: Result<()>) {
 /// Shared result alias used across command modules.
 pub type CmdResult<T = ()> = Result<T>;
 
-/// Refuses Rust-only doctor actions inside a Python/PyPy workspace:
-/// they are out of scope for that runtime (design doc §0.3). Outside
-/// a workspace the commands keep their existing behavior.
+/// Refuses Rust-only doctor actions when no Rust answer variant is
+/// in use (design doc §0.3): the workspace `runtime` is only the
+/// default for new answers, so a Python root that still holds `.rs`
+/// variants keeps these commands meaningful. Outside a workspace
+/// the commands keep their existing behavior.
 fn rust_only(flag: &str) -> crate::error::Result<()> {
-    let python = std::env::current_dir()
+    let rust_used = std::env::current_dir()
         .ok()
-        .and_then(|cwd| crate::workspace::find_root(&cwd))
-        .and_then(|root| crate::workspace::runtime::resolve(&root).ok())
-        .is_some_and(|r| r.family() == crate::workspace::runtime::Family::Python);
-    if python {
+        .and_then(|cwd| workspace::find_root(&cwd))
+        .is_none_or(|root| {
+            workspace::variant::used_runtimes(&root).contains(&workspace::runtime::Runtime::Rust)
+        });
+    if !rust_used {
         return Err(crate::error::AppError::usage(format!(
-            "`{flag}` does not apply to the `python` runtime"
+            "`{flag}` does not apply: no Rust answer variant is in use in this workspace"
         )));
     }
     Ok(())

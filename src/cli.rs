@@ -64,6 +64,11 @@ pub enum Command {
         /// Contest id (`abc351`) or problem reference
         /// (`abc351_a`, task URL, or problem URL).
         target: String,
+        /// Answer variant for the new problems: `rust` (default),
+        /// `python` (`CPython`), or `pypy`. Overrides the workspace
+        /// `runtime` default for this join only (design doc §0.1).
+        #[arg(long, value_parser = ["rust", "python", "pypy"])]
+        language: Option<String>,
     },
     /// Re-fetch statement and cases for joined problems.
     Get {
@@ -92,6 +97,11 @@ pub enum Command {
         /// Per-case timeout in seconds.
         #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u64).range(1..))]
         timeout: u64,
+        /// Restrict the selected problems to this answer variant
+        /// (`rust`, `python`, `pypy`); problems without it are
+        /// skipped (design doc §0.1, §0.3).
+        #[arg(long, value_parser = ["rust", "python", "pypy"])]
+        runtime: Option<String>,
     },
     /// Submit a solution and wait for the judge result.
     Submit {
@@ -103,6 +113,11 @@ pub enum Command {
         /// workspace runtime).
         #[arg(long)]
         language: Option<String>,
+        /// Answer variant to submit (`rust`, `python`, `pypy`);
+        /// overrides the recorded selection for this submission
+        /// (design doc §0.1, §0.4).
+        #[arg(long, value_parser = ["rust", "python", "pypy"])]
+        runtime: Option<String>,
     },
 }
 

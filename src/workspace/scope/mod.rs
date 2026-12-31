@@ -14,7 +14,33 @@ use std::path::Path;
 use crate::error::{AppError, Result};
 use crate::state::{ATC_DIR_NAME, WorkspaceRoot};
 
+use super::variant::VariantRequest;
 use super::{ContestProject, ProblemRef, is_contest_package, is_symlink, read_problem};
+
+/// A problem plus the variant request its selector carried (design
+/// doc §0.1): `request.explicit` is the `@<runtime>` suffix,
+/// `request.family` the `src/<label>.<ext>` extension hint. Commands
+/// feed it to [`crate::workspace::variant::resolve`]; an explicit
+/// runtime is also persisted to `.atc/selections.json` by
+/// [`select_problems`].
+#[derive(Clone, Debug)]
+pub struct SelectedProblem {
+    /// The resolved problem.
+    pub problem: ProblemRef,
+    /// The variant request the selector implied.
+    pub request: VariantRequest,
+}
+
+/// Problem accessors (`key()`, `task()`, `source_path()`, field
+/// reads) delegate to the wrapped [`ProblemRef`] so selection
+/// results drop into existing `ProblemRef` call sites.
+impl std::ops::Deref for SelectedProblem {
+    type Target = ProblemRef;
+
+    fn deref(&self) -> &ProblemRef {
+        &self.problem
+    }
+}
 
 /// What the current directory resolves to inside an atc root.
 #[derive(Clone, Debug)]
@@ -252,21 +278,74 @@ fn dir_name(dir: &Path) -> String {
     )
 }
 
-/// Problems a scoped `test`/`get`-style command operates on.
+/// Problems a scoped `test`/`get`-style command operates on, each
+/// with the variant request its selector carried.
 ///
 /// `selector: None` applies the scope default: the problem itself in
 /// problem scope, every problem of the contest in contest scope, and
 /// every joined problem in collection scope. An explicit selector is
-/// resolved by [`resolve_selector`].
+/// resolved by [`selector::resolve`]; a `@<runtime>` suffix on it is
+/// persisted to `.atc/selections.json` (design doc §0.1 rule 1)
+/// before returning, so later bare invocations keep the choice.
 ///
 /// # Errors
 ///
-/// Unknown or ambiguous selectors, empty workspaces.
-pub fn select_problems(scope: &Scope, selector: Option<&str>) -> Result<Vec<ProblemRef>> {
-    let Some(selector) = selector else {
-        return default_problems(scope);
+/// Unknown or ambiguous selectors, empty workspaces, selection
+/// persistence failures.
+pub fn select_problems(scope: &Scope, selector: Option<&str>) -> Result<Vec<SelectedProblem>> {
+    let selected = match selector {
+        None => default_problems(scope)?,
+        Some(selector) => selector::resolve(&universe(scope)?, selector.trim())?,
     };
-    resolve_selector(scope, selector.trim())
+    Ok(selected)
+}
+
+/// Records the explicit variant of a single, explicitly selected
+/// problem in `.atc/selections.json` (design doc §0.1 rule 1).
+/// Bulk selections and read-only commands never call this — saved
+/// selections are never bulk-rewritten.
+///
+/// # Errors
+///
+/// Selection persistence failures.
+pub fn persist_selection(root: &WorkspaceRoot, item: &SelectedProblem) -> Result<()> {
+    if let Some(runtime) = item.request.explicit {
+        crate::workspace::variant::selections::set(root, &item.problem.key(), runtime)?;
+    }
+    Ok(())
+}
+
+/// Applies a `--runtime` restriction (design doc §0.1 rule 1,
+/// §0.3): every selected problem is pinned to `runtime` as its
+/// explicit variant for this invocation. A selector that already
+/// named a *different* `@<runtime>` conflicts — fail closed rather
+/// than guess. Callers decide persistence: a `--runtime` flag on a
+/// single explicitly named problem is recorded in
+/// `.atc/selections.json` (design doc §0.3), while bare and multi
+/// runs only filter and never rewrite saved selections.
+///
+/// # Errors
+///
+/// [`AppError::usage`] when the selector's explicit variant differs
+/// from `runtime`.
+pub fn restrict_runtime(
+    selected: &mut [SelectedProblem],
+    runtime: crate::workspace::runtime::Runtime,
+) -> Result<()> {
+    for item in selected.iter_mut() {
+        if let Some(explicit) = item.request.explicit
+            && explicit != runtime
+        {
+            return Err(AppError::usage(format!(
+                "`--runtime {}` conflicts with `{}`'s `@{}` selection; drop one of them",
+                runtime.as_str(),
+                item.problem.key(),
+                explicit.as_str(),
+            )));
+        }
+        item.request.explicit = Some(runtime);
+    }
+    Ok(())
 }
 
 /// The single problem a `submit`-style command targets: the scope
@@ -276,7 +355,7 @@ pub fn select_problems(scope: &Scope, selector: Option<&str>) -> Result<Vec<Prob
 ///
 /// Ambiguous or unknown targets; [`AppError::usage`] when the scope
 /// default does not identify exactly one problem.
-pub fn select_problem(scope: &Scope, selector: Option<&str>) -> Result<ProblemRef> {
+pub fn select_problem(scope: &Scope, selector: Option<&str>) -> Result<SelectedProblem> {
     let problems = select_problems(scope, selector)?;
     match problems.as_slice() {
         [only] => Ok(only.clone()),
@@ -287,9 +366,12 @@ pub fn select_problem(scope: &Scope, selector: Option<&str>) -> Result<ProblemRe
     }
 }
 
-/// Scope default with no selector.
-fn default_problems(scope: &Scope) -> Result<Vec<ProblemRef>> {
-    let problems = match &scope.kind {
+/// Scope default with no selector: every problem carries an empty
+/// [`VariantRequest`] — resolution falls through to
+/// `.atc/selections.json` and the single-family default (design doc
+/// §0.1).
+fn default_problems(scope: &Scope) -> Result<Vec<SelectedProblem>> {
+    let problems: Vec<ProblemRef> = match &scope.kind {
         ScopeKind::Collection => identity_groups(&scope.root)?
             .into_iter()
             .flat_map(|(_, problems)| problems)
@@ -312,7 +394,13 @@ fn default_problems(scope: &Scope) -> Result<Vec<ProblemRef>> {
             "no joined problems; run `atc join <contest-or-task>` first",
         ));
     }
-    Ok(problems)
+    Ok(problems
+        .into_iter()
+        .map(|problem| SelectedProblem {
+            problem,
+            request: VariantRequest::default(),
+        })
+        .collect())
 }
 
 /// The collection-wide validated identity index grouped by package
@@ -354,12 +442,6 @@ fn universe(scope: &Scope) -> Result<Vec<(ContestProject, Vec<ProblemRef>)>> {
             .filter(|(c, _)| c.dir == contest.dir)
             .collect(),
     })
-}
-
-/// Resolves `selector` against the scope's problem universe; see
-/// [`selector::resolve`] for the accepted forms.
-fn resolve_selector(scope: &Scope, selector: &str) -> Result<Vec<ProblemRef>> {
-    selector::resolve(&universe(scope)?, selector)
 }
 
 mod selector;

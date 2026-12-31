@@ -47,9 +47,12 @@ fn project_detail_checks(project: &WorkspaceRoot) -> Vec<Check> {
     checks
 }
 
-/// Contest-package sanity: `atc` no longer owns a root `Cargo.toml` —
-/// each contest directory is its own package. Warn when none exist
-/// yet (fresh `atc init`) and when a package manifest is missing.
+/// Contest-package sanity: since v3.6.0 (design doc §0.2, §5) a
+/// package may carry Rust and/or Python variants — `Cargo.toml` is
+/// required only when `src/` holds `.rs` sources, and `.py`-only or
+/// mixed packages are both legal regardless of the workspace
+/// `runtime`. Warn when none exist yet (fresh `atc init`) and when a
+/// package holds Rust sources without the Cargo contract.
 fn contest_checks(project: &WorkspaceRoot) -> Check {
     let contests = crate::workspace::list_contests(project);
     if contests.is_empty() {
@@ -58,20 +61,9 @@ fn contest_checks(project: &WorkspaceRoot) -> Check {
             "no contest packages yet; run `atc join <contest>`".to_owned(),
         );
     }
-    // Python/PyPy packages are Cargo-free by contract (design doc
-    // §0.2); their marker is the `cases/` tree `list_contests`
-    // already required, so only an unexpected manifest is a problem.
-    let python = crate::workspace::runtime::resolve(project)
-        .is_ok_and(|r| r.family() == crate::workspace::runtime::Family::Python);
     let bad: Vec<String> = contests
         .iter()
-        .filter(|c| {
-            if python {
-                c.manifest().is_file()
-            } else {
-                !c.manifest().is_file()
-            }
-        })
+        .filter(|c| rust_sources_without_manifest(c))
         .map(|c| c.name.clone())
         .collect();
     if bad.is_empty() {
@@ -79,20 +71,33 @@ fn contest_checks(project: &WorkspaceRoot) -> Check {
             "workspace",
             format!("{} contest package(s)", contests.len()),
         )
-    } else if python {
-        Check::warn(
-            "workspace",
-            format!(
-                "contest package(s) unexpectedly contain Cargo.toml: {}",
-                bad.join(", ")
-            ),
-        )
     } else {
         Check::warn(
             "workspace",
-            format!("contest package(s) missing Cargo.toml: {}", bad.join(", ")),
+            format!(
+                "contest package(s) hold Rust sources without Cargo.toml: {}",
+                bad.join(", ")
+            ),
         )
     }
+}
+
+/// `true` when the package's `src/` holds a `.rs` file but the
+/// package has no `Cargo.toml` — the one package shape the variant
+/// contract refuses (design doc §0.2).
+fn rust_sources_without_manifest(contest: &crate::workspace::ContestProject) -> bool {
+    if contest.dir.join("Cargo.toml").is_file() {
+        return false;
+    }
+    fs::read_dir(contest.dir.join("src")).is_ok_and(|entries| {
+        entries.flatten().any(|entry| {
+            entry.file_type().is_ok_and(|t| t.is_file())
+                && entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| name.to_ascii_lowercase().ends_with(".rs"))
+        })
+    })
 }
 
 /// `.atc/config.json` sanity: `load_config` silently falls back to

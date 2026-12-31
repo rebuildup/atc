@@ -71,6 +71,7 @@ pub(super) fn commit_joins(
     root: &WorkspaceRoot,
     pending: PendingJoin,
     contest_env: Option<&ContestEnv>,
+    variant: Option<crate::workspace::runtime::Runtime>,
 ) -> Result<Vec<JoinedProblem>> {
     // A pre-#774 flat-layout root is detected and refused, never
     // migrated or mixed with new-layout contest packages; its bytes
@@ -95,7 +96,11 @@ pub(super) fn commit_joins(
             }],
         ),
     };
-    let runtime = crate::workspace::runtime::resolve(root)?;
+    // The variant for new answers: an explicit `--language`/join
+    // override wins; otherwise the workspace `runtime` is only the
+    // default (design doc §0.1). Existing problems keep their own
+    // variants either way.
+    let runtime = variant.map_or_else(|| crate::workspace::runtime::resolve(root), Ok)?;
     let ext = runtime.family().extension();
     let contest_dir = contest_dir_for(root, &contest);
     check_standalone_contest_dir(root, &contest_dir, &contest)?;

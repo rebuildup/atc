@@ -86,6 +86,13 @@ impl WorkspaceRoot {
         self.atc_dir.join("config.json")
     }
 
+    /// `selections.json` path: per-problem selected answer variants
+    /// (local state, gitignored — design doc §0.1, §5.4).
+    #[must_use]
+    pub fn selections_file(&self) -> PathBuf {
+        self.atc_dir.join("selections.json")
+    }
+
     /// `credentials/` directory.
     #[must_use]
     pub fn credentials_dir(&self) -> PathBuf {

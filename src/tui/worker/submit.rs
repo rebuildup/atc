@@ -26,8 +26,14 @@ pub(super) fn run_submit(
     match commands::submit::submit_solution(
         project,
         scope,
-        Some(&plan.problem.key()),
-        Some(&plan.requested_language),
+        commands::submit::SubmitTarget {
+            problem: Some(&plan.problem.key()),
+            language: Some(&plan.requested_language),
+            // Pin the variant the confirmed plan was built for: a
+            // selections.json change between prepare and submit must
+            // not silently switch which source is sent.
+            runtime: Some(plan.runtime),
+        },
         commands::submit::SubmitApproval {
             confirmed: Some(&**plan),
         },

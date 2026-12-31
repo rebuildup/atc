@@ -2,12 +2,15 @@
 //! decides whether an existing directory may receive joined problems.
 //!
 //! Split from `manifest/mod.rs` for the 500-line cap. The rule is
-//! fail-closed: a recognized contest package of the *expected*
-//! source family, an empty directory, or an atc skeleton whose
-//! `src/`/`cases/` trees contain only verified counterparts of
-//! recognized problems. Anything else — foreign projects, workspaces
-//! with members, unverified source or case files, packages of the
-//! other source family — is refused rather than silently adopted.
+//! fail-closed: a recognized contest package, an empty directory,
+//! or an atc skeleton whose `src/`/`cases/` trees contain only
+//! verified counterparts of recognized problems. Anything else —
+//! foreign projects, workspaces with members, unverified source or
+//! case files — is refused rather than silently adopted. Since
+//! v3.6.0 the *join* runtime's family no longer gates adoption:
+//! Rust and Python variants coexist inside one contest package, so
+//! a Python join may land in a Cargo-backed package and vice
+//! versa; only unrecognized content is refused.
 
 use std::fs;
 use std::path::Path;
@@ -17,7 +20,9 @@ use toml_edit::Item;
 use crate::error::{AppError, Result, io};
 use crate::workspace::runtime::Family;
 
-use crate::workspace::{is_problem_dir, is_symlink, package_family, read_problem};
+use crate::workspace::{
+    is_contest_package, is_problem_dir, is_symlink, package_family, read_problem,
+};
 
 use super::parse_manifest;
 
@@ -43,8 +48,8 @@ fn is_atc_entry(dir: &Path, path: &Path, file_type: fs::FileType, family: Family
         // directory) and interpreter bytecode caches Python leaves
         // inside `src/`'s parent.
         ".git" | "__pycache__" => file_type.is_dir() || file_type.is_file(),
-        // atc-managed source and case trees.
-        "src" => file_type.is_dir() && src_tree_is_atc_owned(dir, family),
+        // atc-managed source and case trees (both variant families).
+        "src" => file_type.is_dir() && src_tree_is_atc_owned(dir),
         "cases" => file_type.is_dir() && cases_tree_is_atc_owned(dir),
         _ => is_problem_dir(path),
     }
@@ -58,10 +63,12 @@ fn recognized_problem(case_dir: &Path) -> bool {
 
 /// Every `src/` entry must be a `<label>.<ext>` file whose label
 /// pairs with a recognized problem — a lone solution file has no
-/// official identity and must not be adopted. The extension follows
-/// the expected source family (`rs` / `py`).
-fn src_tree_is_atc_owned(package: &Path, family: Family) -> bool {
-    let ext = format!(".{}", family.extension());
+/// official identity and must not be adopted. Both variant
+/// extensions (`rs` / `py`) are accepted regardless of the join
+/// runtime's family: mixed Rust/Python packages are legal
+/// (design doc §0.2). Anything else — unknown extensions,
+/// subdirectories, unpaired stems — is unverified and refused.
+fn src_tree_is_atc_owned(package: &Path) -> bool {
     let Ok(entries) = fs::read_dir(package.join("src")) else {
         return false;
     };
@@ -78,8 +85,12 @@ fn src_tree_is_atc_owned(package: &Path, family: Family) -> bool {
         }
         path.file_name()
             .and_then(|n| n.to_str())
-            .and_then(|n| n.strip_suffix(ext.as_str()))
-            .filter(|stem| !stem.is_empty() && !stem.contains('.'))
+            .and_then(|n| {
+                [".rs", ".py"].iter().find_map(|ext| {
+                    n.strip_suffix(ext)
+                        .filter(|stem| !stem.is_empty() && !stem.contains('.'))
+                })
+            })
             .is_some_and(|stem| recognized_problem(&package.join("cases").join(stem)))
     })
 }
@@ -139,24 +150,25 @@ fn check_atc_manifest(dir: &Path) -> Result<()> {
 }
 
 /// Refuses to let `atc join` adopt `dir` when it exists, is non-empty,
-/// and is not recognizably an atc contest package or atc skeleton of
-/// the expected [`Family`].
+/// and is not recognizably an atc contest package or atc skeleton.
+/// `family` is the *join* runtime's family: it still gates the
+/// Cargo-only entries (`Cargo.toml`, `Cargo.lock`, `target/`) a
+/// skeleton may hold, but it no longer refuses a package of the
+/// other family — Rust and Python variants coexist per problem
+/// (design doc §0.2).
 ///
 /// Adoptable shapes:
 ///
-/// - an existing contest package of the same source family whose
-///   Rust manifest (when present) still carries the atc shape;
+/// - an existing contest package (either family, or mixed); a
+///   Cargo-backed package's manifest must still carry the atc
+///   shape;
 /// - an empty directory;
-/// - an atc skeleton containing only entries atc itself manages for
-///   that family — `src/`/`cases/` trees verified against recognized
-///   problems — and, for Rust, a `Cargo.toml` that is valid TOML
+/// - an atc skeleton containing only entries atc itself manages —
+///   `src/`/`cases/` trees verified against recognized problems —
+///   and, for a Rust join, a `Cargo.toml` that is valid TOML
 ///   containing `[package]` plus a `[workspace]` table with no
 ///   members (the marker of an atc-generated package, so an
 ///   unrelated project or workspace is never absorbed).
-///
-/// A package of the *other* family is refused with a dedicated
-/// message: joining would mix source formats inside one root
-/// (design doc §0.1).
 ///
 /// # Errors
 ///
@@ -165,23 +177,17 @@ pub fn ensure_adoptable(dir: &Path, family: Family) -> Result<()> {
     if !dir.exists() {
         return Ok(());
     }
-    if let Some(actual) = package_family(dir) {
-        if actual != family {
-            return Err(family_mismatch(dir, actual, family));
+    if is_contest_package(dir) {
+        // A recognized contest package is adoptable for either join
+        // family; only its Cargo contract (when present) is
+        // re-verified. A Cargo-free package defers to the per-entry
+        // skeleton scan below, exactly like a Rust skeleton
+        // mid-migration.
+        if package_family(dir) == Some(Family::Rust) && dir.join("Cargo.toml").is_file() {
+            return check_atc_manifest(dir);
         }
-        match actual {
-            // A Cargo-backed Rust package must still carry the atc
-            // manifest shape.
-            Family::Rust if dir.join("Cargo.toml").is_file() => {
-                return check_atc_manifest(dir);
-            }
-            // Positive `.py` evidence: a real Python package —
-            // Cargo-free by definition, nothing else to verify.
-            Family::Python => return Ok(()),
-            // Rust evidence without a manifest (a skeleton
-            // mid-migration): verify every entry as a skeleton; the
-            // join's `ensure_package` writes the missing manifest.
-            Family::Rust => {}
+        if package_family(dir) == Some(Family::Python) {
+            return Ok(());
         }
     }
     // No positive family evidence — a foreign directory, an
@@ -218,18 +224,6 @@ pub fn ensure_adoptable(dir: &Path, family: Family) -> Result<()> {
         check_atc_manifest(dir)?;
     }
     Ok(())
-}
-
-/// Dedicated refusal for a package whose positive source evidence
-/// belongs to the other family: joining would mix source formats
-/// inside one root (design doc §0.1).
-fn family_mismatch(dir: &Path, actual: Family, expected: Family) -> AppError {
-    AppError::usage(format!(
-        "`{}` uses {} sources but this workspace runtime expects {}; move it to a separate collection or select the matching runtime",
-        dir.display(),
-        actual.label(),
-        expected.label(),
-    ))
 }
 
 fn foreign_package(dir: &Path) -> AppError {

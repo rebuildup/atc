@@ -33,10 +33,12 @@ runtime は `rust` / `python` / `pypy` の3値。ソース対応は固定:
 共有するが、実行環境・判定根拠・提出言語が異なるため別 variant
 として扱う。
 
-問題が利用可能な variant は、対応ソースが実在し形式検証を通る
-runtime の集合とする(Rust variant は `[[bin]]` 解決可能性も
-含む)。`src/` の拡張子から runtime を暗黙推測せず、variant の
-存在はソース実在と形式検証の積で決まる。
+問題が利用可能な variant は、対応ソースが実在する runtime の
+集合とする。`src/` の拡張子から runtime を暗黙推測せず、
+variant の存在はソース実在で決まる。マニフェスト解決や
+interpreter 起動といった実行可能性の検証は解決時ではなく
+各コマンドの実行時に行い、失敗は untestable/plan エラーとして
+fail-closed で報告する(全問題走査を軽く保つため)。
 
 各問題の選択 variant は atc root の `.atc/selections.json` に
 `"contest/task"` → runtime 文字列の map として保存する。

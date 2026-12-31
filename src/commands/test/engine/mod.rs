@@ -14,10 +14,12 @@ use serde::Serialize;
 use crate::error::{AppError, Result};
 use crate::state::WorkspaceRoot;
 use crate::workspace::ProblemRef;
+use crate::workspace::runtime::{Family, Runtime};
 
 use super::SkippedTarget;
+use super::TestTarget;
 use super::build::{BuiltBin, DependencyArtifacts};
-use super::launch::{Launch, case_jobs, prepare_launch};
+use super::launch::{Interpreters, Launch, case_jobs, prepare_launch};
 use super::run::{CaseTiming, run_case};
 use super::{cases, report};
 
@@ -28,6 +30,9 @@ pub(crate) use super::report::CaseReport;
 pub(crate) struct CaseJob {
     /// The problem under test.
     pub problem: ProblemRef,
+    /// The variant runtime this job executes (design doc §0.1) —
+    /// bound into the rerun hint so it reproduces the same variant.
+    pub runtime: Runtime,
     /// 1-based case index.
     pub case: usize,
     /// Program to execute: the built binary for Rust, the resolved
@@ -128,7 +133,7 @@ pub(super) fn millis(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
-type StartedTarget<'a> = &'a dyn Fn(&ProblemRef, &[cases::CasePair], Option<String>);
+type StartedTarget<'a> = &'a dyn Fn(&TestTarget, &[cases::CasePair], Option<String>);
 
 pub(super) struct Progress<'a> {
     pub started: Instant,
@@ -158,11 +163,42 @@ pub(super) struct Execution {
     pub dependencies: Vec<DependencyBuild>,
 }
 
-/// Build and run each target before building the next so a slow
-/// unrelated compile cannot hold up the first verdict.
+/// Resolve the target's interpreter before its attempt begins so the
+/// recorded provenance binds the identity of the interpreter the cases
+/// will actually launch, not a config re-read at finish time. One
+/// verified interpreter per Python-family runtime is shared across
+/// targets (design doc §0.3); Rust variants never resolve one. A
+/// failed resolution is retried inside `prepare_launch`, which
+/// surfaces the real error; a mid-run runtime/python.toml/PATH change
+/// is never silently applied to later targets — it only makes the
+/// finished attempt diverge from a fresh resolution, which records
+/// Stale (#963).
+fn interpreter_identity(
+    root: &WorkspaceRoot,
+    variant: Runtime,
+    interpreters: &mut Interpreters,
+) -> Option<String> {
+    if variant.family() != Family::Python {
+        return None;
+    }
+    if !interpreters.contains_key(&variant)
+        && let Ok(interpreter) = crate::workspace::python::resolve(root, variant)
+    {
+        interpreters.insert(variant, interpreter);
+    }
+    interpreters
+        .get(&variant)
+        .and_then(|interp| interp.launch_identity(variant))
+}
+
+/// Build and run each target's resolved variant before building the
+/// next so a slow unrelated compile cannot hold up the first verdict
+/// (design doc §0.3: dispatch is per-problem — `rust` builds through
+/// Cargo, the Python family runs `src/<label>.py` under its own
+/// runtime's interpreter).
 pub(super) fn execute(
     root: &WorkspaceRoot,
-    targets: Vec<ProblemRef>,
+    targets: Vec<TestTarget>,
     only_case: Option<usize>,
     timeout: Duration,
     workers: usize,
@@ -172,50 +208,28 @@ pub(super) fn execute(
     let phase = progress.phase;
     let multi = targets.len() > 1;
     let (case_sets, skipped) = cases::collect_all_cases(&targets, only_case, multi, phase)?;
-    let ws_runtime = crate::workspace::runtime::resolve(root)?;
-    let mut interpreter = None;
+    // One verified interpreter per Python-family runtime for the
+    // whole run (design doc §0.3); Rust variants never resolve one.
+    let mut interpreters = Interpreters::new();
     let mut reports = Vec::new();
     let mut dependencies = Vec::new();
     let mut build_time = Duration::ZERO;
     let mut run_time = Duration::ZERO;
     let first_verdict = OnceLock::new();
 
-    for (problem, cases) in case_sets {
-        let python = crate::workspace::package_family(&problem.package)
-            == Some(crate::workspace::runtime::Family::Python);
-        // Resolve the interpreter before the attempt begins so the
-        // recorded provenance binds the identity of the interpreter
-        // the cases will actually launch, not a config re-read at
-        // finish time. The resolved instance is shared by every
-        // Python target in this run: a mid-run runtime/python.toml/
-        // PATH change is never silently applied to later targets —
-        // it only makes the finished attempt diverge from a fresh
-        // resolution, which records Stale (#963).
-        if python && interpreter.is_none() {
-            interpreter = crate::workspace::python::resolve(root, ws_runtime).ok();
-        }
-        let launch_env = if python {
-            interpreter
-                .as_ref()
-                .and_then(|interp| interp.launch_identity(ws_runtime))
-        } else {
-            None
-        };
-        (progress.started_target)(&problem, &cases, launch_env);
+    for (target, cases) in case_sets {
+        let problem = &target.problem;
+        let variant = target.runtime;
+        let python = variant.family() == Family::Python;
+        let launch_env = interpreter_identity(root, variant, &mut interpreters);
+        (progress.started_target)(&target, &cases, launch_env);
         phase(&format!(
             "{} {}",
             if python { "checking" } else { "building" },
             problem.display()
         ));
         let build_started = Instant::now();
-        let launch = prepare_launch(
-            root,
-            &problem,
-            profile,
-            ws_runtime,
-            python,
-            &mut interpreter,
-        );
+        let launch = prepare_launch(root, problem, variant, profile, &mut interpreters);
         build_time += build_started.elapsed();
         let mut result = match launch {
             Ok(Launch::Rust(BuiltBin {
@@ -232,14 +246,22 @@ pub(super) fn execute(
                     artifacts,
                     preparation_note,
                 });
-                let jobs = case_jobs(&problem, cases, only_case, executable, Vec::new(), None)?;
+                let jobs = case_jobs(
+                    problem,
+                    variant,
+                    cases,
+                    only_case,
+                    executable,
+                    Vec::new(),
+                    None,
+                )?;
                 let run_started = Instant::now();
                 let result = run_cases(jobs, timeout, workers, phase, &first_verdict)?;
                 run_time += run_started.elapsed();
                 result
             }
             Ok(Launch::Python { program, args, cwd }) => {
-                let jobs = case_jobs(&problem, cases, only_case, program, args, Some(cwd))?;
+                let jobs = case_jobs(problem, variant, cases, only_case, program, args, Some(cwd))?;
                 let run_started = Instant::now();
                 let result = run_cases(jobs, timeout, workers, phase, &first_verdict)?;
                 run_time += run_started.elapsed();
@@ -247,7 +269,7 @@ pub(super) fn execute(
             }
             Err(err) if multi => {
                 first_verdict.get_or_init(Instant::now);
-                compile_errors(&problem, cases, only_case, &err)
+                compile_errors(&target, cases, only_case, &err)
             }
             Err(err) => return Err(err),
         };
@@ -279,12 +301,13 @@ pub(super) fn execute(
 }
 
 fn compile_errors(
-    problem: &ProblemRef,
+    target: &TestTarget,
     cases: Vec<(PathBuf, PathBuf)>,
     only_case: Option<usize>,
     error: &AppError,
 ) -> Vec<CaseReport> {
     let detail = error.to_string();
+    let problem = &target.problem;
     cases
         .into_iter()
         .enumerate()
@@ -305,7 +328,7 @@ fn compile_errors(
                 expected: fs::read_to_string(expected).unwrap_or_default(),
                 actual: String::new(),
                 stderr: detail.clone(),
-                cmd: report::rerun(problem, case),
+                cmd: report::rerun(problem, target.runtime, case),
             }
         })
         .collect()
@@ -368,7 +391,7 @@ fn evaluate_case(job: CaseJob, timeout: Duration) -> Result<CaseReport> {
     let run = run_case(&job.exe, &job.args, job.cwd.as_deref(), &job.input, timeout)?;
     let verdict = verdict_of(&run, &job.expected, &run.stdout);
     Ok(CaseReport {
-        cmd: report::rerun(&job.problem, job.case),
+        cmd: report::rerun(&job.problem, job.runtime, job.case),
         problem: job.problem,
         case: job.case,
         verdict,
