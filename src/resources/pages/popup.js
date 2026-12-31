@@ -111,10 +111,12 @@ function problemLine(result) {
     if (test && typeof test.all_pass === 'boolean') {
         const cases = Array.isArray(test.cases) ? test.cases : [];
         const pass = cases.filter((c) => c && c.pass === true).length;
+        const stale = test.status === 'stale' || test.status === 'unverified';
         bits.push(
-            test.all_pass
+            test.all_pass && !stale
                 ? `サンプル全通過${cases.length ? ` ${pass}/${cases.length}` : ''}`
-                : `サンプル ${pass}/${cases.length}`
+                : `サンプル ${pass}/${cases.length}` +
+                      (test.status === 'stale' ? '（古い可能性）' : test.status === 'unverified' ? '（未検証）' : '')
         );
     }
     const submits = Array.isArray(result.submits) ? result.submits : [];

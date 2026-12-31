@@ -122,6 +122,9 @@ fn projection_whitelists_and_redacts() {
     assert!(case.get("cmd").is_none());
     assert!(case.get("stderr").is_none());
     assert_eq!(case["verdict"], "PASS");
+    // No workspace problems → the stored claim projects as
+    // `unverified`, never silently fresh (#957).
+    assert_eq!(p["test"]["status"], "unverified");
     assert_eq!(p["submits"][0]["submission_id"], "12345678");
     assert_eq!(p["submits"][0]["route"], "extension_turnstile");
 }
@@ -302,8 +305,11 @@ fn oversized_file_does_not_consume_read_budget() {
 
     let mut budget = MAX_STATE_TOTAL_BYTES;
     let mut skipped = 0usize;
+    let problems = BTreeMap::new();
     assert!(
         project_result_file(
+            &project,
+            &problems,
             "abc350",
             "abc350_big",
             &oversized,
@@ -317,9 +323,16 @@ fn oversized_file_does_not_consume_read_budget() {
         budget, MAX_STATE_TOTAL_BYTES,
         "rejected oversized file must not consume read budget"
     );
-    let (updated, projected) =
-        project_result_file("abc350", "abc350_a", &valid, &mut budget, &mut skipped)
-            .expect("valid file must still project");
+    let (updated, projected) = project_result_file(
+        &project,
+        &problems,
+        "abc350",
+        "abc350_a",
+        &valid,
+        &mut budget,
+        &mut skipped,
+    )
+    .expect("valid file must still project");
     assert_eq!(updated, sample_results().updated_at_ms);
     assert_eq!(projected["problem"], "abc350/abc350_a");
     assert!(budget < MAX_STATE_TOTAL_BYTES);

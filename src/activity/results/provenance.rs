@@ -143,17 +143,27 @@ impl TestAttempt {
         }
     }
 
+    /// `env_now` is the interpreter identity re-resolved *after* the
+    /// run: a mid-run interpreter/config change makes the after
+    /// snapshot diverge from `before`, which fails closed to
+    /// `Stale` instead of recording a PASS bound to an environment
+    /// that no longer exists (#957).
     pub(super) fn finish(
         &self,
         cases: &[&CaseReport],
         previous: Option<&TestResultFile>,
+        env_now: Option<String>,
     ) -> Option<TestProvenance> {
         let previous = previous.and_then(|test| test.provenance.as_ref());
         if previous.is_some_and(|prior| prior.started_at_ms > self.started_at_ms) {
             return None;
         }
-        let after = snapshot_with_env(&self.problem, None, self.env.as_deref()).ok();
-        let changed = self.before.is_some() && self.before != after;
+        // An interpreter identity change between begin and finish is
+        // an environment change even when every case file is
+        // untouched (#957).
+        let env_changed = self.env != env_now;
+        let after = snapshot_with_env(&self.problem, None, env_now.as_deref()).ok();
+        let changed = env_changed || (self.before.is_some() && self.before != after);
         let stable = after.filter(|after| {
             self.before.as_ref() == Some(after)
                 && cases.iter().all(|row| {
