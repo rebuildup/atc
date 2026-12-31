@@ -174,7 +174,7 @@ fn python_family_prepare_checks_syntax_only_and_rejects_dependencies_only() {
         let output = atc(&contest, &["test", "b", "--prepare", "--json"]);
         assert!(output.status.success(), "{runtime}: {output:?}");
         let value = json(&output);
-        assert_eq!(value["profile"], "python", "{runtime}: {value}");
+        assert_eq!(value["profile"], runtime, "{runtime}: {value}");
         // The solution body must not run: a source that would fail
         // at runtime still prepares cleanly.
         let (_dir, contest) = fixture(runtime, "raise RuntimeError('never runs')\n");
