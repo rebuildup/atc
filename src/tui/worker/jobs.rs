@@ -20,9 +20,11 @@ fn run_test(
     let report = commands::test::run_tests(
         &scope.root,
         scope,
-        problem,
-        None,
-        Duration::from_secs(30),
+        &commands::test::TestRequest {
+            problem,
+            timeout: Duration::from_secs(30),
+            ..commands::test::TestRequest::default()
+        },
         &commands::test::TestEvents {
             phase: &|_| {},
             note: &|note| forward_note(tx, note),
@@ -98,7 +100,13 @@ pub(super) fn run_job(
             } else {
                 scope
             };
-            let result = prepare(&scope, problem.as_deref(), *dependencies_only, |_, _| {})?;
+            let result = prepare(
+                &scope,
+                problem.as_deref(),
+                *dependencies_only,
+                None,
+                |_, _| {},
+            )?;
             if !quiet {
                 send(
                     tx,
@@ -129,7 +137,9 @@ pub(super) fn run_job(
             submit::run_submit(project, &scope, plan, &job.label(), tx)?;
         }
         Job::Join { target } => {
-            commands::join::join_target(project, target, noop, &|note| forward_note(tx, note))?;
+            commands::join::join_target(project, target, None, noop, &|note| {
+                forward_note(tx, note);
+            })?;
         }
         Job::Get { problem } => {
             commands::get::refresh_targets(project, &scope, problem.as_deref(), noop)?;

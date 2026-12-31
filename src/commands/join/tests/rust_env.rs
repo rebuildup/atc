@@ -13,6 +13,7 @@ fn new_contest_gets_standalone_locked_rust_files_and_keeps_handedited_files() {
             &root,
             pending_problem(contest, &format!("{contest}_{label}"), label),
             Some(&env),
+            None,
         )
         .unwrap();
     };
@@ -84,6 +85,7 @@ fn invalid_template_does_not_publish_any_rust_files() {
         &root,
         pending_problem("abc351", "abc351_a", "a"),
         Some(&env),
+        None,
     )
     .expect_err("invalid template should block the package");
     assert!(err.to_string().contains("template.rs"));
@@ -102,6 +104,7 @@ fn inspect_and_apply_requires_an_unchanged_plan_and_preserves_joined_content() {
         &root,
         pending_problem("abc351", "abc351_a", "a"),
         Some(&env),
+        None,
     )
     .unwrap();
     let contest = root.root.join("abc351");
@@ -166,6 +169,7 @@ fn inspect_distinguishes_unmanaged_and_manually_edited_contests() {
         &root,
         pending_problem("abc351", "abc351_a", "a"),
         Some(&env),
+        None,
     )
     .unwrap();
     commit_joins(&root, pending_problem("abc352", "abc352_a", "a")).unwrap();

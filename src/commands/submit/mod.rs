@@ -53,6 +53,23 @@ pub(crate) struct SubmitApproval<'a> {
     pub confirmed: Option<&'a SubmitPlan>,
 }
 
+/// What one submit attempt targets: the problem selector, the
+/// `--language` form override, and the `--runtime` variant pin
+/// (design doc §0.1, §0.4). `runtime` is persisted to
+/// `selections.json` only when `problem` names a single explicit
+/// problem — bare and scope-default submits only filter (§0.3).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct SubmitTarget<'a> {
+    /// Problem selector (`contest/task`, task id, label, …);
+    /// `None` applies the scope default.
+    pub problem: Option<&'a str>,
+    /// `--language` matched against the official submit form.
+    pub language: Option<&'a str>,
+    /// `--runtime` variant pin; conflicts with a different `@runtime`
+    /// selector suffix are refused.
+    pub runtime: Option<crate::workspace::runtime::Runtime>,
+}
+
 /// A draft conflict on the official submit form (#935): the user
 /// kept the existing browser draft at the in-page confirmation (or
 /// let it time out); nothing was sent or changed. Carries the
@@ -91,12 +108,17 @@ pub(crate) struct SubmitReport {
     pub elapsed: Duration,
 }
 
-/// Runs `atc submit [problem] [--language PATTERN]`.
+/// Runs `atc submit [problem] [--language PATTERN] [--runtime RUNTIME]`.
 ///
 /// # Errors
 ///
 /// Usage, auth, network, judge, or store failures.
-pub fn run(problem: Option<&str>, language: Option<&str>, json: bool) -> Result<()> {
+pub fn run(
+    problem: Option<&str>,
+    language: Option<&str>,
+    runtime: Option<crate::workspace::runtime::Runtime>,
+    json: bool,
+) -> Result<()> {
     let ui = Ui::detect(json);
     let root = require_root()?;
     let scope = scope_here(&root)?;
@@ -109,8 +131,11 @@ pub fn run(problem: Option<&str>, language: Option<&str>, json: bool) -> Result<
     let outcome = submit_solution(
         &root,
         &scope,
-        problem,
-        language,
+        SubmitTarget {
+            problem,
+            language,
+            runtime,
+        },
         SubmitApproval { confirmed: None },
         &|phase| spinner.set_phase(phase),
         &|note| {
@@ -149,13 +174,14 @@ pub fn run(problem: Option<&str>, language: Option<&str>, json: bool) -> Result<
 pub(crate) fn submit_solution(
     root: &WorkspaceRoot,
     scope: &crate::workspace::Scope,
-    problem: Option<&str>,
-    language: Option<&str>,
+    target: SubmitTarget<'_>,
     approval: SubmitApproval<'_>,
     phase: &(dyn Fn(&str) + Sync),
     note: &(dyn Fn(&str) + Sync),
 ) -> Result<SubmitOutcome> {
-    let problem_key = select_problem(scope, problem).ok().map(|p| p.key());
+    let problem_key = select_problem(scope, target.problem)
+        .ok()
+        .map(|p| p.problem.key());
     // Best-effort: make `.atc/` run state reachable to the paired
     // extension while this command runs — in the shared core so CLI
     // and TUI submits (including Turnstile-free ones) hold the same
@@ -165,8 +191,7 @@ pub(crate) fn submit_solution(
     let result = submit_solution_inner(
         root,
         scope,
-        problem,
-        language,
+        target,
         approval,
         &|text| {
             writer.phase(text);
@@ -198,24 +223,39 @@ pub(crate) fn submit_solution(
     result
 }
 
-/// Untracked submit body; see [`submit_solution`].
-fn submit_solution_inner(
+/// Resolves the submit target to a verified [`SubmitPlan`] plus the
+/// fetched official form. The selected problem's variant resolves
+/// before anything is fetched: an ambiguous or unavailable variant
+/// fails the submit with its candidates — atc never guesses which
+/// source to send (design doc §0.1 rule 4, §0.4). `--runtime` pins
+/// the variant for this submission; an explicitly named problem
+/// records the choice in `selections.json` while the scope-default
+/// form only filters (§0.3).
+fn verified_plan(
     root: &WorkspaceRoot,
     scope: &crate::workspace::Scope,
-    problem: Option<&str>,
-    language: Option<&str>,
-    approval: SubmitApproval<'_>,
+    target: SubmitTarget<'_>,
+    confirmed: Option<&SubmitPlan>,
     phase: &(dyn Fn(&str) + Sync),
-    note: &(dyn Fn(&str) + Sync),
-) -> Result<SubmitOutcome> {
-    let confirmed = approval.confirmed;
-    let started = Instant::now();
-    let runtime = crate::workspace::runtime::resolve(root).map_err(not_sent)?;
-    let problem = select_problem(scope, problem).map_err(not_sent)?;
+) -> Result<(SubmitPlan, SubmitForm)> {
+    let mut selected = select_problem(scope, target.problem).map_err(not_sent)?;
+    if let Some(flag) = target.runtime {
+        crate::workspace::scope::restrict_runtime(std::slice::from_mut(&mut selected), flag)
+            .map_err(not_sent)?;
+        if target.problem.is_some() {
+            crate::workspace::variant::selections::set(root, &selected.problem.key(), flag)
+                .map_err(not_sent)?;
+        }
+    }
+    let runtime = selected
+        .request
+        .resolve(root, &selected.problem)
+        .map_err(not_sent)?;
+    let problem = selected.problem;
     let config = crate::config::load_config(root);
-    let requested = config.submit_language(language, runtime);
+    let requested = config.submit_language(target.language, runtime);
     atcoder::validate_request(requested, runtime).map_err(not_sent)?;
-    let source = preflight::read_source(&problem)?;
+    let source = preflight::read_source(&problem, runtime)?;
     if let Some(confirmed) = confirmed {
         confirmed.check_source(&problem, &source)?;
     }
@@ -225,6 +265,7 @@ fn submit_solution_inner(
     let plan = preflight::plan_for_form(
         root,
         problem,
+        runtime,
         source,
         requested,
         &form,
@@ -233,7 +274,24 @@ fn submit_solution_inner(
     if let Some(confirmed) = confirmed {
         confirmed.check_language(&plan.language)?;
     }
+    Ok((plan, form))
+}
+
+/// Untracked submit body; see [`submit_solution`].
+fn submit_solution_inner(
+    root: &WorkspaceRoot,
+    scope: &crate::workspace::Scope,
+    target: SubmitTarget<'_>,
+    approval: SubmitApproval<'_>,
+    phase: &(dyn Fn(&str) + Sync),
+    note: &(dyn Fn(&str) + Sync),
+) -> Result<SubmitOutcome> {
+    let confirmed = approval.confirmed;
+    let started = Instant::now();
+    let (plan, form) = verified_plan(root, scope, target, confirmed, phase)?;
+    let client = Client::new(root.clone());
     let problem = &plan.problem;
+    let runtime = plan.runtime;
     note(&plan.description());
     if form.requires_browser {
         // Turnstile boundary (#874): never POST, never stop at manual
@@ -258,13 +316,13 @@ fn submit_solution_inner(
     let route = "atc CLI direct POST".to_owned();
     crate::activity::publish_route(&route);
 
-    // Serialize baseline → POST → id discovery per (contest, task)
-    // so a concurrent CLI/TUI submit for the same task cannot
-    // interleave and make either submission unprovable (#768). The
-    // baseline is taken inside the lock, immediately before the
-    // POST.
-    let submit_lock =
-        crate::state::lock_submit(root, problem.contest(), problem.task()).map_err(not_sent)?;
+    // Serialize baseline → POST → id discovery per (contest, task,
+    // runtime) variant so a concurrent CLI/TUI submit for the same
+    // variant cannot interleave and make either submission
+    // unprovable (#768, design doc §0.4). The baseline is taken
+    // inside the lock, immediately before the POST.
+    let submit_lock = crate::state::lock_submit(root, problem.contest(), problem.task(), runtime)
+        .map_err(not_sent)?;
     phase("fetching submissions baseline");
     // The baseline is required: without it `discover_submission`
     // cannot prove which row is ours, so abort *before* the POST
@@ -344,7 +402,11 @@ fn manual_recovery(
     AppError::usage(format!(
         "not sent: {reason}\nOpen the official form for {}. Complete authentication, select {language} (browser selection unverified), then paste and verify the contents of {} before clicking Submit yourself.",
         problem.key(),
-        problem.source_path().display(),
+        // The plan's variant source when known; the caller passes
+        // the runtime-resolved path through `source_path_for`.
+        problem
+            .source_path_for(runtime)
+            .display(),
     ))
     .with_browser_url(problem.url().to_owned())
 }

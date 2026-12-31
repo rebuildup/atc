@@ -11,6 +11,7 @@ use crate::error::{AppError, Result, io};
 use crate::state::{FileLock, WorkspaceRoot, acquire_file_lock};
 use crate::workspace::ProblemRef;
 use crate::workspace::manifest::resolve_bin;
+use crate::workspace::runtime::Runtime;
 
 use super::preparation_cache::Preparation;
 
@@ -28,17 +29,20 @@ pub(super) struct BuiltBin {
     pub preparation_note: Option<String>,
 }
 
-/// Builds the problem's `[[bin]]` target inside its contest package
-/// and returns its executable path. The bin name resolves
-/// back from `path = "src/<label>.rs"` so a user-renamed target keeps
-/// working — and resolution is fail-closed: an unparseable manifest,
-/// a missing target, or duplicate path targets are errors, never a
-/// guess at the label.
+/// Builds the `rust` variant's `[[bin]]` target inside its contest
+/// package and returns its executable path. `runtime` is the
+/// resolved variant — always [`Runtime::Rust`] here; the bin name
+/// resolves back from `path = "src/<label>.rs"` so a user-renamed
+/// target keeps working — and resolution is fail-closed: an
+/// unparseable manifest, a missing target, or duplicate path
+/// targets are errors, never a guess at the label.
 pub(super) fn build_problem(
     root: &WorkspaceRoot,
     problem: &ProblemRef,
+    runtime: Runtime,
     profile: &str,
 ) -> Result<BuiltBin> {
+    debug_assert_eq!(runtime, Runtime::Rust);
     // Boundary check before `cargo` is spawned: no linked
     // package/manifest/source/case entry may feed the build or the
     // executed binary's inputs (design doc §5.6).
@@ -51,16 +55,16 @@ pub(super) fn build_problem(
             dir.display()
         )));
     }
-    if !problem.source_path().is_file() {
+    let source = problem.source_path_for(runtime);
+    if !source.is_file() {
         return Err(AppError::usage(format!(
             "no solution file {} (statement-only problem?)",
-            problem.source_path().display()
+            source.display()
         )));
     }
     crate::commands::doctor::check_rust_override(dir)?;
     let bin = resolve_bin(dir, &problem.label)?;
     build_solution(root, dir, profile, &bin).map_err(|error| {
-        let source = problem.source_path();
         let cwd = std::env::current_dir().ok();
         let path = cwd
             .as_ref()
@@ -300,7 +304,13 @@ mod tests {
             root: dir.path().to_path_buf(),
             atc_dir: dir.path().join(".atc"),
         };
-        let err = build_problem(&root, &problem, "dev").expect_err("linked source");
+        let err = build_problem(
+            &root,
+            &problem,
+            crate::workspace::runtime::Runtime::Rust,
+            "dev",
+        )
+        .expect_err("linked source");
         assert!(err.to_string().contains("symlink/junction"), "{err}");
     }
 }

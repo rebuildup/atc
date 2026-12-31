@@ -17,7 +17,8 @@ use crate::error::{AppError, Result};
 use crate::state::WorkspaceRoot;
 use crate::ui::Ui;
 use crate::workspace::ProblemRef;
-use crate::workspace::scope::{require_root, scope_here, select_problems};
+use crate::workspace::runtime::Runtime;
+use crate::workspace::scope::{SelectedProblem, require_root, scope_here, select_problems};
 
 use engine::{CaseReport, DependencyBuild, Execution, Progress, TestTiming, execute};
 
@@ -40,7 +41,32 @@ pub(crate) struct TestReport {
 }
 
 /// `(targets, skipped)` pair returned by [`select_targets`].
-type TargetSelection = (Vec<ProblemRef>, Vec<SkippedTarget>);
+type TargetSelection = (Vec<TestTarget>, Vec<SkippedTarget>);
+
+/// A problem plus the variant [`Runtime`] resolved for this run
+/// (design doc §0.1): the engine builds/runs exactly this variant —
+/// `src/<label>.rs` under Cargo for `rust`, `src/<label>.py` under
+/// the matching interpreter for the Python family.
+#[derive(Clone)]
+pub(super) struct TestTarget {
+    /// The problem under test.
+    pub problem: ProblemRef,
+    /// The resolved answer variant.
+    pub runtime: Runtime,
+}
+
+impl TestTarget {
+    /// Builds a target from a scope selection, resolving the variant
+    /// through the §0.1 priority (explicit request → selections.json
+    /// → single-family default).
+    fn resolve(root: &WorkspaceRoot, selected: &SelectedProblem) -> Result<Self> {
+        let runtime = selected.request.resolve(root, &selected.problem)?;
+        Ok(Self {
+            problem: selected.problem.clone(),
+            runtime,
+        })
+    }
+}
 
 /// A problem `atc test` did not run, with the reason.
 #[derive(Debug)]
@@ -49,6 +75,22 @@ pub(crate) struct SkippedTarget {
     pub problem: ProblemRef,
     /// Why it was skipped.
     pub reason: String,
+}
+
+/// Selector and options for one [`run_tests`] invocation: the
+/// problem selector, optional single case, per-case timeout, and
+/// the `--runtime` variant pin (design doc §0.3).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct TestRequest<'a> {
+    /// Problem selector; `None` = scope default.
+    pub problem: Option<&'a str>,
+    /// Run only this 1-based case index.
+    pub case: Option<usize>,
+    /// Per-case timeout before the workspace scale factor.
+    pub timeout: Duration,
+    /// `--runtime` variant pin; persisted to `selections.json` only
+    /// for a single explicitly named problem.
+    pub runtime: Option<Runtime>,
 }
 
 pub(crate) struct TestEvents<'a> {
@@ -68,6 +110,7 @@ pub fn run(
     timeout: u64,
     verbose: bool,
     json: bool,
+    runtime: Option<Runtime>,
 ) -> Result<()> {
     let ui = Ui::detect(json);
     let root = require_root()?;
@@ -76,9 +119,12 @@ pub fn run(
     let report = run_tests(
         &root,
         &scope,
-        problem,
-        case,
-        Duration::from_secs(timeout),
+        &TestRequest {
+            problem,
+            case,
+            timeout: Duration::from_secs(timeout),
+            runtime,
+        },
         &TestEvents {
             phase: &|phase| spinner.set_phase(phase),
             note: &|note| spinner.println(note),
@@ -99,11 +145,42 @@ pub fn run(
 }
 
 /// Read-only case inspection using the same target and case ordering as tests.
-pub fn list(problem: Option<&str>, case: Option<usize>, json: bool) -> Result<()> {
+pub fn list(
+    problem: Option<&str>,
+    case: Option<usize>,
+    json: bool,
+    runtime: Option<Runtime>,
+) -> Result<()> {
     let root = require_root()?;
     let scope = scope_here(&root)?;
-    let problems = select_problems(&scope, problem)?;
-    let (sets, skipped) = cases::collect_all_cases(&problems, case, problems.len() > 1, &|_| {})?;
+    // `--list` inspects cases, which are variant-independent, but
+    // the target list still resolves each variant so an ambiguous
+    // problem reports the same reason `atc test` would.
+    let mut selected = select_problems(&scope, problem)?;
+    if let Some(runtime) = runtime {
+        crate::workspace::scope::restrict_runtime(&mut selected, runtime)?;
+        if problem.is_some() && selected.len() == 1 {
+            crate::workspace::variant::selections::set(
+                &scope.root,
+                &selected[0].problem.key(),
+                runtime,
+            )?;
+        }
+    }
+    let mut targets = Vec::new();
+    let mut skipped = Vec::new();
+    for selected in selected {
+        match TestTarget::resolve(&scope.root, &selected) {
+            Ok(target) => targets.push(target),
+            Err(err) => skipped.push(SkippedTarget {
+                problem: selected.problem,
+                reason: err.to_string(),
+            }),
+        }
+    }
+    let multi = targets.len() > 1;
+    let (sets, mut case_skipped) = cases::collect_all_cases(&targets, case, multi, &|_| {})?;
+    skipped.append(&mut case_skipped);
     if sets.is_empty() {
         return Err(AppError::usage(untestable_summary(&skipped)));
     }
@@ -127,16 +204,14 @@ pub fn list(problem: Option<&str>, case: Option<usize>, json: bool) -> Result<()
 pub(crate) fn run_tests(
     root: &WorkspaceRoot,
     scope: &crate::workspace::Scope,
-    problem: Option<&str>,
-    case: Option<usize>,
-    timeout: Duration,
+    request: &TestRequest<'_>,
     events: &TestEvents<'_>,
 ) -> Result<TestReport> {
     let started = Instant::now();
     // Resolve the selector once for the activity record: single
     // target only, keyed by the collision-free `contest/task`.
-    let problem_key = match select_problems(scope, problem) {
-        Ok(targets) if targets.len() == 1 => Some(targets[0].key()),
+    let problem_key = match select_problems(scope, request.problem) {
+        Ok(targets) if targets.len() == 1 => Some(targets[0].problem.key()),
         _ => None,
     };
     // Best-effort: make `.atc/` run state reachable to the paired
@@ -146,9 +221,7 @@ pub(crate) fn run_tests(
     let result = run_tests_inner(
         root,
         scope,
-        problem,
-        case,
-        timeout,
+        request,
         started,
         &TestEvents {
             phase: &|text| {
@@ -170,13 +243,11 @@ pub(crate) fn run_tests(
 fn run_tests_inner(
     root: &WorkspaceRoot,
     scope: &crate::workspace::Scope,
-    problem: Option<&str>,
-    case: Option<usize>,
-    timeout: Duration,
+    request: &TestRequest<'_>,
     started: Instant,
     events: &TestEvents<'_>,
 ) -> Result<TestReport> {
-    let (targets, mut skipped) = select_targets(scope, problem, events.phase)?;
+    let (targets, mut skipped) = select_targets(scope, request, events.phase)?;
     if targets.is_empty() {
         return Err(AppError::usage(if select_problems(scope, None).is_err() {
             "no joined problems; run `atc join <contest-or-task>` first".to_owned()
@@ -185,7 +256,9 @@ fn run_tests_inner(
         }));
     }
     let config = crate::config::load_config(root);
-    let scaled = timeout.mul_f64(config.timeout_scale.clamp(0.1, 100.0));
+    let scaled = request
+        .timeout
+        .mul_f64(config.timeout_scale.clamp(0.1, 100.0));
     // Only the target about to build is tracked. Slow unrelated targets
     // cannot hold up the first verdict or overwrite a completed attempt.
     let active = std::cell::RefCell::new(None);
@@ -197,7 +270,7 @@ fn run_tests_inner(
     let result = execute(
         root,
         targets,
-        case,
+        request.case,
         scaled,
         config.test_parallelism,
         crate::config::cargo_profile(&config.build_profile),
@@ -205,10 +278,14 @@ fn run_tests_inner(
             started,
             phase: events.phase,
             note: events.note,
-            original_timeout: timeout,
-            started_target: &|problem, pairs, env| {
+            original_timeout: request.timeout,
+            started_target: &|target, pairs, env| {
                 active.replace(Some(crate::activity::results::TestAttempt::begin_cases(
-                    problem, case, pairs, env,
+                    &target.problem,
+                    target.runtime,
+                    request.case,
+                    pairs,
+                    env,
                 )));
             },
             finished_target: &|cases| {
@@ -232,7 +309,7 @@ fn run_tests_inner(
     } = result?;
     skipped.extend(exec_skipped);
     if cases.is_empty() {
-        return Err(AppError::usage(match case {
+        return Err(AppError::usage(match request.case {
             Some(n) => format!("no joined problem has case {n}"),
             None => untestable_summary(&skipped),
         }));
@@ -248,26 +325,61 @@ fn run_tests_inner(
     })
 }
 
-/// Resolves which joined problems `atc test` runs. An explicit
-/// selector must match; the scope-default form skips problems that
-/// cannot be tested locally (no `src/<label>.rs` scaffold or zero `.in`
-/// inputs, e.g. AHC/statement-only tasks) instead of aborting the
-/// whole run, and reports the skips through `phase`.
+/// Resolves which joined problems `atc test` runs and which variant
+/// of each (design doc §0.1, §0.3). An explicit selector must match
+/// *and* resolve a variant — an `@<runtime>` that names a missing
+/// source, or an ambiguous problem, fails listing the candidates.
+/// The scope-default form skips problems that cannot be tested
+/// locally — no usable variant source, zero `.in` inputs, or an
+/// ambiguous variant set (e.g. AHC/statement-only tasks) — instead
+/// of aborting the whole run, and reports the skips through
+/// `phase`.
 fn select_targets(
     scope: &crate::workspace::Scope,
-    problem: Option<&str>,
+    request: &TestRequest<'_>,
     phase: &(dyn Fn(&str) + Sync),
 ) -> Result<TargetSelection> {
-    let problems = select_problems(scope, problem)?;
-    if problem.is_some() {
-        return Ok((problems, Vec::new()));
+    let mut selected = select_problems(scope, request.problem)?;
+    // `--runtime` pins every selected problem to that variant
+    // (design doc §0.3): a single explicitly named problem records
+    // the choice in `selections.json`, while bare/multi runs only
+    // filter — saved selections are never bulk-rewritten.
+    if let Some(runtime) = request.runtime {
+        crate::workspace::scope::restrict_runtime(&mut selected, runtime)?;
+        if request.problem.is_some() && selected.len() == 1 {
+            crate::workspace::variant::selections::set(
+                &scope.root,
+                &selected[0].problem.key(),
+                runtime,
+            )?;
+        }
+    }
+    if request.problem.is_some() {
+        return selected
+            .iter()
+            .map(|item| TestTarget::resolve(&scope.root, item))
+            .collect::<Result<Vec<_>>>()
+            .map(|targets| (targets, Vec::new()));
     }
     let mut usable = Vec::new();
     let mut skipped = Vec::new();
-    for problem in problems {
-        match untestable_reason(&problem) {
-            Some(reason) => skipped.push(SkippedTarget { problem, reason }),
-            None => usable.push(problem),
+    for item in selected {
+        let target = match TestTarget::resolve(&scope.root, &item) {
+            Ok(target) => target,
+            Err(err) => {
+                skipped.push(SkippedTarget {
+                    problem: item.problem,
+                    reason: err.to_string(),
+                });
+                continue;
+            }
+        };
+        match untestable_reason(&target.problem, target.runtime) {
+            Some(reason) => skipped.push(SkippedTarget {
+                problem: target.problem,
+                reason,
+            }),
+            None => usable.push(target),
         }
     }
     if !skipped.is_empty() {
@@ -283,11 +395,12 @@ fn select_targets(
     Ok((usable, skipped))
 }
 
-/// Why `problem` cannot run under `atc test`, or `None` when it can:
-/// `src/<label>.rs` and at least one `.in` input are the minimum a
-/// local run needs. Reasons name the actual gap so bare `atc test`
-/// does not misreport a missing scaffold as missing test cases.
-fn untestable_reason(problem: &ProblemRef) -> Option<String> {
+/// Why `target` cannot run under `atc test`, or `None` when it can:
+/// the variant's `src/<label>.<ext>` and at least one `.in` input
+/// are the minimum a local run needs. Reasons name the actual gap so
+/// bare `atc test` does not misreport a missing scaffold as missing
+/// test cases.
+fn untestable_reason(problem: &ProblemRef, runtime: Runtime) -> Option<String> {
     // A linked package/metadata/source/case entry is untestable —
     // the explicit-selector path fails hard in `build_problem`,
     // while scope defaults skip it like any other untestable
@@ -295,11 +408,14 @@ fn untestable_reason(problem: &ProblemRef) -> Option<String> {
     if problem.verify_files().is_err() {
         return Some("linked file in problem package".to_owned());
     }
-    if !problem.source_path().is_file() {
+    let source = problem.source_path_for(runtime);
+    if !source.is_file() {
         return Some(format!(
-            "missing src/{}{}",
-            problem.label,
-            problem.source_suffix()
+            "missing {}",
+            source
+                .strip_prefix(&problem.package)
+                .unwrap_or(&source)
+                .display()
         ));
     }
     let has_inputs = fs::read_dir(problem.cases_dir()).is_ok_and(|entries| {

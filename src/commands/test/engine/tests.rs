@@ -138,16 +138,23 @@ fn python_targets_bind_launch_identity() {
         atc_dir,
     };
     let targets = vec![
-        python_target(dir.path(), "a"),
-        python_target(dir.path(), "b"),
+        super::super::TestTarget {
+            problem: python_target(dir.path(), "a"),
+            runtime: crate::workspace::runtime::Runtime::Python,
+        },
+        super::super::TestTarget {
+            problem: python_target(dir.path(), "b"),
+            runtime: crate::workspace::runtime::Runtime::Python,
+        },
     ];
 
     let envs = std::cell::RefCell::new(Vec::new());
     let phase = |_: &str| {};
     let note = |_: &str| {};
-    let started_target = |_: &ProblemRef, _: &[cases::CasePair], env: Option<String>| {
-        envs.borrow_mut().push(env);
-    };
+    let started_target =
+        |_: &super::super::TestTarget, _: &[cases::CasePair], env: Option<String>| {
+            envs.borrow_mut().push(env);
+        };
     let finished_target = |_: &[CaseReport]| {};
     let execution = execute(
         &root,

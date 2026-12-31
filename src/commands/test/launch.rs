@@ -2,12 +2,14 @@
 //! Cargo build or the Python/PyPy interpreter + syntax check.
 //! Split from `engine.rs` for the 500-line cap.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
 use crate::error::{AppError, Result, io};
 use crate::state::WorkspaceRoot;
 use crate::workspace::ProblemRef;
+use crate::workspace::runtime::{Family, Runtime};
 
 use super::build::{BuiltBin, build_problem};
 use super::engine::CaseJob;
@@ -29,33 +31,40 @@ pub(super) enum Launch {
     },
 }
 
-/// Prepares `problem` for its case runs: Rust goes through the Cargo
-/// build; Python verifies the source syntax once per problem with
+/// Verified interpreters shared across one `atc test` run, keyed by
+/// variant runtime (design doc §0.3: the same runtime's interpreter
+/// resolves once per run; `python` and `pypy` never share an entry).
+pub(super) type Interpreters = BTreeMap<Runtime, crate::workspace::python::Interpreter>;
+
+/// Prepares `problem`'s `runtime` variant for its case runs: the
+/// `rust` variant goes through the Cargo build; a Python-family
+/// variant verifies the `.py` source syntax once per runtime with
 /// the shared interpreter (resolved lazily on first use) and never
 /// executes the solution body.
 pub(super) fn prepare_launch(
     root: &WorkspaceRoot,
     problem: &ProblemRef,
+    runtime: Runtime,
     profile: &str,
-    runtime: crate::workspace::runtime::Runtime,
-    python: bool,
-    interpreter: &mut Option<crate::workspace::python::Interpreter>,
+    interpreters: &mut Interpreters,
 ) -> Result<Launch> {
-    if !python {
-        return build_problem(root, problem, profile).map(Launch::Rust);
+    if runtime.family() == Family::Rust {
+        return build_problem(root, problem, runtime, profile).map(Launch::Rust);
     }
     problem.verify_files()?;
-    let source = problem.source_path();
+    let source = problem.source_path_for(runtime);
     if !source.is_file() {
         return Err(AppError::usage(format!(
             "no solution file {} (statement-only problem?)",
             source.display()
         )));
     }
-    if interpreter.is_none() {
-        *interpreter = Some(crate::workspace::python::resolve(root, runtime)?);
-    }
-    let interp = interpreter.as_ref().expect("interpreter resolved above");
+    let interp = match interpreters.entry(runtime) {
+        std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+        std::collections::btree_map::Entry::Vacant(entry) => {
+            entry.insert(crate::workspace::python::resolve(root, runtime)?)
+        }
+    };
     crate::workspace::python::syntax_check(interp, &source, &problem.package).map_err(
         |detail| {
             AppError::env(format!(
@@ -74,6 +83,7 @@ pub(super) fn prepare_launch(
 /// Builds the per-case jobs for one prepared problem.
 pub(super) fn case_jobs(
     problem: &ProblemRef,
+    runtime: Runtime,
     cases: Vec<(PathBuf, PathBuf)>,
     only_case: Option<usize>,
     exe: PathBuf,
@@ -86,6 +96,7 @@ pub(super) fn case_jobs(
         .map(|(index, (input, expected))| {
             Ok(CaseJob {
                 problem: problem.clone(),
+                runtime,
                 case: only_case.unwrap_or(index + 1),
                 exe: exe.clone(),
                 args: args.clone(),

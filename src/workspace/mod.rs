@@ -30,9 +30,10 @@ pub(crate) mod python;
 pub mod runtime;
 pub mod scope;
 pub(crate) mod template;
+pub mod variant;
 
 pub use boundary::is_legacy_layout;
-pub use family::{check_source_family, is_contest_package, package_families, package_family};
+pub use family::{check_source_family, is_contest_package, package_family};
 pub(crate) use order::compare_case_inputs;
 pub use problem::{ProblemInfo, ProblemRef, canonical_problem_url};
 pub use scope::{Scope, ScopeKind, find_root, require_root, scope_here};
@@ -41,7 +42,7 @@ pub use scope::{Scope, ScopeKind, find_root, require_root, scope_here};
 /// tracked. Written by [`init_project`] and re-applied by runtime
 /// code when missing so roots created before an entry was added
 /// still keep new runtime files untracked (#768).
-pub(crate) const ATC_GITIGNORE: &str = "credentials/\nbridge.json\nbridge.start.lock\nactivities/\nresults/\ncache/\nworkspace.lock\nsubmit/\n";
+pub(crate) const ATC_GITIGNORE: &str = "credentials/\nbridge.json\nbridge.start.lock\nactivities/\nresults/\nselections.json\ncache/\nworkspace.lock\nsubmit/\n";
 
 /// Contest-package `.gitignore` content: only Cargo build output.
 pub(crate) const CONTEST_GITIGNORE: &str = "/target\n";
@@ -93,12 +94,6 @@ pub struct ContestProject {
 }
 
 impl ContestProject {
-    /// `Cargo.toml` path.
-    #[must_use]
-    pub fn manifest(&self) -> PathBuf {
-        self.dir.join("Cargo.toml")
-    }
-
     /// Joined problems in this package, sorted by label.
     ///
     /// # Errors

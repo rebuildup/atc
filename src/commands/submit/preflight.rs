@@ -18,7 +18,9 @@ pub(crate) struct SubmitPlan {
     pub problem: ProblemRef,
     pub language: LanguageOption,
     pub requested_language: String,
-    /// Workspace runtime that produced this plan (design doc §0.4).
+    /// Variant runtime that produced this plan (design doc §0.1,
+    /// §0.4): `rust`, `python`, or `pypy` — never the workspace
+    /// default when the selected variant differs.
     pub runtime: crate::workspace::runtime::Runtime,
     pub test: TestStatus,
     pub warn_on_test: bool,
@@ -60,7 +62,7 @@ impl SubmitPlan {
         let mut text = format!(
             "submit target: {} · {} · {} (ID {}). {}",
             self.problem.key(),
-            self.problem.source_path().display(),
+            self.problem.source_path_for(self.runtime).display(),
             self.language.name,
             self.language.id,
             self.parity_status(),
@@ -84,7 +86,7 @@ impl SubmitPlan {
     }
 
     pub(super) fn verify_source(&self) -> Result<()> {
-        let source = read_source(&self.problem)?;
+        let source = read_source(&self.problem, self.runtime)?;
         self.check_source(&self.problem, &source)
     }
 
@@ -125,11 +127,15 @@ impl SubmitPlan {
     }
 }
 
-pub(super) fn read_source(problem: &ProblemRef) -> Result<String> {
+/// Reads the selected variant's source for submission: the runtime
+/// decides both the `.rs`/`.py` path and whether the Cargo override
+/// check applies (design doc §0.1, §0.4).
+pub(super) fn read_source(
+    problem: &ProblemRef,
+    runtime: crate::workspace::runtime::Runtime,
+) -> Result<String> {
     problem.verify_files().map_err(not_sent)?;
-    if crate::workspace::package_family(&problem.package)
-        != Some(crate::workspace::runtime::Family::Python)
-    {
+    if runtime.family() == crate::workspace::runtime::Family::Rust {
         crate::commands::doctor::check_rust_override(&problem.package).map_err(not_sent)?;
     }
     if read_problem(&problem.cases_dir()).map_err(not_sent)? != *problem {
@@ -137,7 +143,7 @@ pub(super) fn read_source(problem: &ProblemRef) -> Result<String> {
             "local problem metadata changed; select the problem again",
         )));
     }
-    let path = problem.source_path();
+    let path = problem.source_path_for(runtime);
     fs::read_to_string(&path).map_err(|err| not_sent(io(&path, err)))
 }
 
@@ -153,9 +159,13 @@ pub(super) fn fetch_form(
         .map_err(|err| manual_recovery(problem, err, None, runtime))
 }
 
+/// `runtime` is the resolved answer variant (design doc §0.1): the
+/// official language option resolves *within* that runtime's family
+/// — `--language` overrides the form choice, never the variant.
 pub(super) fn plan_for_form(
     root: &WorkspaceRoot,
     problem: ProblemRef,
+    runtime: crate::workspace::runtime::Runtime,
     source: String,
     requested_language: &str,
     form: &SubmitForm,
@@ -163,19 +173,15 @@ pub(super) fn plan_for_form(
 ) -> Result<SubmitPlan> {
     crate::atcoder::verify_form_target(form, problem.contest(), problem.task())
         .map_err(not_sent)?;
-    let language = crate::atcoder::resolve_language_for(
-        form,
-        requested_language,
-        crate::workspace::runtime::resolve(root).map_err(not_sent)?,
-    )
-    .map_err(not_sent)?
-    .clone();
+    let language = crate::atcoder::resolve_language_for(form, requested_language, runtime)
+        .map_err(not_sent)?
+        .clone();
     let test = submission_test_status(root, &problem, &source);
     Ok(SubmitPlan {
         problem,
         source,
         language,
-        runtime: crate::workspace::runtime::resolve(root).map_err(not_sent)?,
+        runtime,
         requested_language: requested_language.to_owned(),
         test,
         warn_on_test,
@@ -189,21 +195,29 @@ pub(crate) fn prepare_confirmation(
     target: &ProblemRef,
     requested_language: &str,
 ) -> Result<SubmitPlan> {
-    let runtime = crate::workspace::runtime::resolve(root).map_err(not_sent)?;
-    crate::atcoder::validate_request(requested_language, runtime).map_err(not_sent)?;
-    let problem = select_problem(scope, Some(&target.key())).map_err(not_sent)?;
-    if &problem != target {
+    let selected = select_problem(scope, Some(&target.key())).map_err(not_sent)?;
+    if &selected.problem != target {
         return Err(not_sent(AppError::usage(
             "selected problem changed; select it again",
         )));
     }
-    let source = read_source(&problem)?;
+    // The TUI-pinned target carries no selector request: the variant
+    // resolves through `.atc/selections.json` and the single-family
+    // default — the same path a bare `atc submit` takes.
+    let runtime = selected
+        .request
+        .resolve(root, &selected.problem)
+        .map_err(not_sent)?;
+    crate::atcoder::validate_request(requested_language, runtime).map_err(not_sent)?;
+    let problem = selected.problem;
+    let source = read_source(&problem, runtime)?;
     let client = Client::new(root.clone());
     let form = fetch_form(&client, &problem, runtime)?;
     let config = crate::config::load_config(root);
     let plan = plan_for_form(
         root,
         problem,
+        runtime,
         source,
         requested_language,
         &form,

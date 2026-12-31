@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, Result};
 use crate::workspace::is_safe_component;
+use crate::workspace::runtime::Runtime;
 
 /// `cases/<label>/problem.json`: the problem's portable official
 /// identity and constraints (design doc §5.1). Written by `atc join`,
@@ -119,35 +120,60 @@ impl ProblemRef {
         format!("{}/{}", self.info.contest, self.label)
     }
 
-    /// `src/<label>.<ext>` — the solution source for this problem;
-    /// the extension follows the package's source family (`.rs` for
-    /// Rust/Cargo packages, `.py` for Python/PyPy packages, design
-    /// doc §0.2).
+    /// `src/<label>.<ext>` — the solution source of this problem's
+    /// *selected* variant (design doc §0.1): the runtime
+    /// [`crate::workspace::variant::resolve`] picks from the
+    /// explicit request, `.atc/selections.json`, or the
+    /// single-family default. Execution paths must resolve the
+    /// variant explicitly — this compatibility accessor exists for
+    /// display and legacy call sites, and falls back to a
+    /// deterministic `.rs`-preferring guess only when no workspace
+    /// root is discoverable or the variant is ambiguous.
     #[must_use]
     pub fn source_path(&self) -> PathBuf {
-        self.package
-            .join("src")
-            .join(format!("{}{}", self.label, self.source_suffix()))
+        self.source_path_for(self.selected_runtime())
     }
 
-    /// `.<ext>` suffix of this problem's solution source.
+    /// `src/<label>.<ext>` for one explicit [`Runtime`]: `.rs` for
+    /// [`Runtime::Rust`], `.py` for the Python family
+    /// (design doc §0.2).
+    #[must_use]
+    pub fn source_path_for(&self, runtime: Runtime) -> PathBuf {
+        self.package.join("src").join(format!(
+            "{}{}",
+            self.label,
+            Self::source_suffix_for(runtime)
+        ))
+    }
+
+    /// The runtime [`crate::workspace::variant::resolve`] selects
+    /// for this problem with no explicit request, or a deterministic
+    /// fallback (`.rs` when present, else `.py`, else Rust) when no
+    /// atc root is discoverable or resolution fails. Never used to
+    /// *decide* an execution target — see [`Self::source_path`].
+    fn selected_runtime(&self) -> Runtime {
+        crate::workspace::variant::selected(self).unwrap_or_else(|| {
+            let src = self.package.join("src");
+            if src.join(format!("{}.rs", self.label)).is_file() {
+                Runtime::Rust
+            } else if src.join(format!("{}.py", self.label)).is_file() {
+                Runtime::Python
+            } else {
+                Runtime::Rust
+            }
+        })
+    }
+
+    /// `.<ext>` suffix of this problem's selected-variant source.
     #[must_use]
     pub fn source_suffix(&self) -> String {
-        match super::package_family(&self.package) {
-            Some(crate::workspace::runtime::Family::Python) => ".py".to_owned(),
-            Some(crate::workspace::runtime::Family::Rust) => ".rs".to_owned(),
-            // No family evidence (e.g. a Cargo-free package whose
-            // problems are all statement-only): the file on disk is
-            // the ground truth; `.rs` remains the default.
-            None => {
-                let stem = self.package.join("src").join(&self.label);
-                if stem.with_extension("py").is_file() {
-                    ".py".to_owned()
-                } else {
-                    ".rs".to_owned()
-                }
-            }
-        }
+        Self::source_suffix_for(self.selected_runtime())
+    }
+
+    /// `.<ext>` suffix of the source for one explicit [`Runtime`].
+    #[must_use]
+    pub fn source_suffix_for(runtime: Runtime) -> String {
+        format!(".{}", runtime.family().extension())
     }
 
     /// `src/<label>.<ext>` display form relative to the package
@@ -193,8 +219,16 @@ impl ProblemRef {
                 reject_linked_components(package, &entry.path())?;
             }
         }
-        let source = self.source_path();
-        reject_linked_components(package, &source)?;
+        // Every variant source present is boundary-checked: a linked
+        // `.py` must not smuggle outside content into a Python run
+        // any more than a linked `.rs` can (design doc §0.1, §5.6).
+        for ext in ["rs", "py"] {
+            let source = self
+                .package
+                .join("src")
+                .join(format!("{}.{ext}", self.label));
+            reject_linked_components(package, &source)?;
+        }
         Ok(())
     }
 }
