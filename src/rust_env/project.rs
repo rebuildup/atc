@@ -232,6 +232,21 @@ impl ContestEnv {
         }
         fs::rename(dir, dest).map_err(|e| io(dest, e))
     }
+
+    /// Installs the pinned Cargo/Rust files into an existing contest
+    /// directory that has no `Cargo.toml` yet — a Python-family
+    /// package gaining its first Rust variant (design doc §5.2).
+    /// Refuses to touch a directory that already has a manifest.
+    ///
+    /// # Errors
+    ///
+    /// An existing `Cargo.toml`, or I/O failures.
+    pub(crate) fn install(&self, dest: &Path) -> Result<()> {
+        if dest.join("Cargo.toml").exists() {
+            return Err(invalid("contest already has a Cargo.toml"));
+        }
+        self.0.write(dest)
+    }
 }
 
 impl PackageFiles {

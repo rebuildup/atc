@@ -29,7 +29,7 @@ atc 3.6.0 では、runtime（`rust` / `python` / `pypy`）は問題ごとの var
 
 variant の決まり方は次の優先順位です。
 
-1. 明示指定：セレクタの `@<runtime>` 接尾辞、`test` / `submit` の `--runtime`、TUI の variant 選択（`v`）。問題を 1 つだけ明示して選んだ場合は `.atc/selections.json` に記録され、次回以降も使われます。
+1. 明示指定：セレクタの `@<runtime>` 接尾辞、`test` / `submit` の `--runtime`、1 問への `atc join --language`、TUI の variant 選択（`v`）。問題を 1 つだけ明示して選んだ場合は `.atc/selections.json` に記録され、次回以降も使われます。
 2. `.atc/selections.json` の記録（ソースが消えて使えなくなった記録は無視されます）。
 3. 使える variant が 1 系統だけならそれ（`.py` のみの問題は `python` と `pypy` の 2 候補があり、root の `runtime` が Python 系ならそれ、Rust なら CPython が既定）。
 4. Rust と Python のソースが同居し、上記で決まらない問題は ambiguous です。問題を明示した `test` / `submit` は候補を列挙して失敗し、引数なしの一括 `test` ではその問題だけ理由つきでスキップして他を続行します。推測で対象は決めません。
@@ -45,7 +45,7 @@ variant の決まり方は次の優先順位です。
 | `atc doctor --sync-rust` | 公式 Rust の構築情報を再検証して保存する。`--rust-contest abc081` はルールとの照合対象。`--rust-language-list URL` は公式告知から一覧を発見できない場合の指定で、同期とだけ併用できる。 |
 | `atc doctor --inspect-rust --rust-contest abc081` | 既存コンテストの更新差分と適用用の計画 ID を調べる。コンテスト内なら `--rust-contest` を省略できる。 |
 | `atc doctor --apply-rust PLAN --rust-contest abc081` | 表示された `PLAN` に沿って管理対象の Rust ファイルを更新。コンテスト内なら対象を省略できる。 |
-| `atc join TARGET [--language rust\|python\|pypy]` — 例：`atc join abc081_b --language python` | `TARGET` は必須。問題 ID・公式問題 URL は 1 問、コンテスト ID・公式コンテスト URL は全問題を準備。`--language` はその join で作る解答の variant を指定し、省略時は作業場の `runtime` 既定。すでに用意した問題へ別の `--language` を指定すると、その variant のソースを追加し、既存ソース・ケース・他 variant の結果を保つ。同じ variant の再 join はケース更新のみ。コンテスト指定で公式ページが参加登録を受け付けているときは登録を試みるので、登録する意思がある場合だけ使う。既存解答に新しい雛形は適用しない。 |
+| `atc join TARGET [--language rust\|python\|pypy]` — 例：`atc join abc081_b --language python` | `TARGET` は必須。問題 ID・公式問題 URL は 1 問、コンテスト ID・公式コンテスト URL は全問題を準備。`--language` はその join で作る解答の variant を指定し、省略時は作業場の `runtime` 既定。すでに用意した問題へ別の `--language` を指定すると、その variant のソースを追加し、既存ソース・ケース・他 variant の結果を保つ。同じ variant の再 join はケース更新のみ。1 問への `--language` 指定が成功するとその variant が `.atc/selections.json` に記録され、続く引数なしの `test` / `submit` は言語を再指定しません（コンテスト一括や言語省略では既存の個別選択を書き換えません）。コンテスト指定で公式ページが参加登録を受け付けているときは登録を試みるので、登録する意思がある場合だけ使う。既存解答に新しい雛形は適用しない。 |
 | `atc get [問題]` — 例：`atc get abc081/abc081_b` | 用意済みの問題データと公式サンプルを再取得。variant に依存せず、解答と公式名以外の自作ケースは保持する。出力の `file(s) updated` で確認。 |
 
 `doctor` の `--sync-rust`、`--inspect-rust`、`--apply-rust PLAN` は同時に指定できません。`--rust-contest` はそのいずれかが必要です。これらは Rust 専用で、Rust variant を使わない作業場では適用外として案内されます。診断結果の読み方、同期後の適用手順は [Rust 環境](rust-environment.md) を参照してください。

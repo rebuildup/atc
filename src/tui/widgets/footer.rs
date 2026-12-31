@@ -32,6 +32,7 @@ fn hints(state: &AppState) -> &'static [(&'static str, &'static str, FooterActio
         ],
         Overlay::Join { .. } => &[
             ("type", "contest id", A::None),
+            ("Tab", "language", A::None),
             ("Enter", "join", A::None),
             ("Esc", "cancel", A::CloseOverlay),
         ],

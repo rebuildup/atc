@@ -8,6 +8,7 @@
 //! quit only from the dashboard.
 
 mod contests;
+mod join;
 mod mouse;
 mod profile;
 mod rust_update;
@@ -94,6 +95,7 @@ fn handle_dashboard_key(
         (KeyCode::Char('J'), _) => {
             state.overlay = Overlay::Join {
                 input: String::new(),
+                language: None,
             }
         }
         (KeyCode::Char('c'), _) => open_contests(state),
@@ -247,7 +249,7 @@ fn handle_overlay_key(state: &mut AppState, project: &WorkspaceRoot, key: KeyEve
     match state.overlay.clone() {
         Overlay::Palette { query, index } => palette_key(state, project, key, query, index),
         Overlay::Settings { section, item } => settings_key(state, project, key, section, item),
-        Overlay::Join { input } => join_key(state, key, input),
+        Overlay::Join { input, language } => join::join_key(state, key, input, language),
         Overlay::Contests {
             section,
             item,
@@ -349,6 +351,7 @@ fn run_palette_action(state: &mut AppState, project: &WorkspaceRoot, action: pal
         palette::Action::Join => {
             state.overlay = Overlay::Join {
                 input: String::new(),
+                language: None,
             }
         }
         palette::Action::Contests => open_contests(state),
@@ -431,29 +434,6 @@ fn settings_key(
 fn persist_config(state: &mut AppState, project: &WorkspaceRoot) {
     if let Err(err) = config::save_config(project, &state.config) {
         state.push_toast(ToastKind::Warn, format!("config save failed: {err}"));
-    }
-}
-
-/// Join modal: free-text contest/problem id.
-fn join_key(state: &mut AppState, key: KeyEvent, mut input: String) {
-    match key.code {
-        KeyCode::Esc => state.overlay = Overlay::None,
-        KeyCode::Enter => {
-            let target = input.trim().to_owned();
-            state.overlay = Overlay::None;
-            if !target.is_empty() {
-                push(state, Job::Join { target });
-            }
-        }
-        KeyCode::Backspace => {
-            input.pop();
-            state.overlay = Overlay::Join { input };
-        }
-        KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
-            input.push(c);
-            state.overlay = Overlay::Join { input };
-        }
-        _ => state.overlay = Overlay::Join { input },
     }
 }
 

@@ -146,8 +146,8 @@ pub(super) fn run_job(
         Job::Submit(plan) => {
             submit::run_submit(project, &scope, plan, &job.label(), tx)?;
         }
-        Job::Join { target } => {
-            commands::join::join_target(project, target, None, noop, &|note| {
+        Job::Join { target, language } => {
+            commands::join::join_target(project, target, *language, noop, &|note| {
                 forward_note(tx, note);
             })?;
         }

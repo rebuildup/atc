@@ -137,6 +137,7 @@ fn run_footer_action(state: &mut AppState, project: &WorkspaceRoot, action: Foot
         FooterAction::Join => {
             state.overlay = Overlay::Join {
                 input: String::new(),
+                language: None,
             };
         }
         FooterAction::Login => push(state, Job::Login),

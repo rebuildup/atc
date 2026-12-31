@@ -61,7 +61,7 @@ fn contests_enter_live_queues_join() {
     assert!(
         s.pending_jobs
             .iter()
-            .any(|j| matches!(j, Job::Join { target } if target == "abc_live"))
+            .any(|j| matches!(j, Job::Join { target, .. } if target == "abc_live"))
     );
 }
 
@@ -316,13 +316,139 @@ fn variant_picker_lists_sources_and_enter_persists() {
     assert_eq!(*index, 2);
 }
 
-/// `v` on a problem without answer sources warns instead of opening.
+/// `v` on a joined problem without answer sources still opens the
+/// picker: every runtime is a fetch candidate (`created: false`),
+/// and Enter queues a language-pinned join through the shared core
+/// — the commit then records the selection (design doc §0.6).
 #[test]
-fn variant_picker_without_sources_warns() {
+fn variant_picker_without_sources_offers_language_fetch() {
     let (_dir, project, mut s) = disk_state(&[]);
     handle_key(&mut s, &project, key(KeyCode::Char('v')), &Rects::empty());
+    let Overlay::VariantPicker {
+        problem,
+        rows,
+        current,
+        ..
+    } = &s.overlay
+    else {
+        panic!("picker did not open: {:?}", s.overlay);
+    };
+    assert_eq!(problem.as_str(), "abc351/abc351_a");
+    assert_eq!(current, &None);
+    assert_eq!(rows.len(), 3);
+    assert!(rows.iter().all(|row| !row.created));
+    // Down to the Python row, Enter fetches it via `Job::Join`.
+    handle_key(&mut s, &project, key(KeyCode::Down), &Rects::empty());
+    handle_key(&mut s, &project, key(KeyCode::Enter), &Rects::empty());
     assert!(matches!(s.overlay, Overlay::None));
-    assert!(s.toasts.iter().any(|t| t.text.contains("no answer source")));
+    assert!(
+        s.pending_jobs.iter().any(|j| matches!(
+            j,
+            Job::Join { target, language }
+                if target == "https://atcoder.jp/contests/abc351/tasks/abc351_a"
+                    && *language == Some(crate::workspace::runtime::Runtime::Python)
+        )),
+        "pending jobs: {:?}",
+        s.pending_jobs
+    );
+    // No selection is recorded before the fetch lands.
+    assert_eq!(
+        crate::workspace::variant::selections::get(&project, "abc351/abc351_a"),
+        None
+    );
+}
+
+/// `v` on a Rust-only problem lists Python/PyPy as fetch rows;
+/// picking one queues the same language-pinned join (existing
+/// sources and selections are untouched until it lands).
+#[test]
+fn variant_picker_missing_language_queues_join() {
+    let (_dir, project, mut s) = disk_state(&["rs"]);
+    handle_key(&mut s, &project, key(KeyCode::Char('v')), &Rects::empty());
+    let Overlay::VariantPicker { rows, current, .. } = &s.overlay else {
+        panic!("picker did not open: {:?}", s.overlay);
+    };
+    let created: Vec<bool> = rows.iter().map(|row| row.created).collect();
+    assert_eq!(created, vec![true, false, false]);
+    assert_eq!(*current, Some(crate::workspace::runtime::Runtime::Rust));
+    // Down to PyPy (skipping Python): fetch `pypy` specifically.
+    handle_key(&mut s, &project, key(KeyCode::Down), &Rects::empty());
+    handle_key(&mut s, &project, key(KeyCode::Down), &Rects::empty());
+    handle_key(&mut s, &project, key(KeyCode::Enter), &Rects::empty());
+    assert!(s.pending_jobs.iter().any(|j| matches!(
+        j,
+        Job::Join { language, .. }
+            if *language == Some(crate::workspace::runtime::Runtime::Pypy)
+    )));
+}
+
+/// `e` on an ambiguous problem (Rust + Python sources, no
+/// selection) opens the variant picker instead of silently opening
+/// an arbitrary source — the picker is the selection guide.
+#[test]
+fn editor_on_unresolvable_variant_opens_picker_not_a_guess() {
+    let (_dir, project, mut s) = disk_state(&["rs", "py"]);
+    handle_key(&mut s, &project, key(KeyCode::Char('e')), &Rects::empty());
+    assert!(
+        matches!(s.overlay, Overlay::VariantPicker { .. }),
+        "overlay: {:?}",
+        s.overlay
+    );
+    assert!(s.editor_request.is_none());
+}
+
+/// `e` on a resolvable problem still opens the selected variant's
+/// source — Python-family resolution picks `.py`.
+#[test]
+fn editor_opens_the_resolved_variant_source() {
+    let (_dir, project, mut s) = disk_state(&["py"]);
+    handle_key(&mut s, &project, key(KeyCode::Char('e')), &Rects::empty());
+    let path = s.editor_request.clone().expect("editor request");
+    assert!(path.ends_with("a.py"), "{path:?}");
+    assert!(matches!(s.overlay, Overlay::None));
+}
+
+/// `J` join modal: `Tab` cycles the fetch language
+/// default → rust → python → pypy → default, and Enter carries the
+/// explicit choice into `Job::Join` like CLI `--language`.
+#[test]
+fn join_modal_tab_cycles_language_into_the_job() {
+    let (_dir, project) = temp_project();
+    let mut s = fixture_state(&["a"]);
+    handle_key(&mut s, &project, key(KeyCode::Char('J')), &Rects::empty());
+    assert!(matches!(s.overlay, Overlay::Join { language: None, .. }));
+    for c in "abc351_a".chars() {
+        handle_key(
+            &mut s,
+            &project,
+            KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE),
+            &Rects::empty(),
+        );
+    }
+    // Two Tabs: default → rust → python.
+    handle_key(&mut s, &project, key(KeyCode::Tab), &Rects::empty());
+    handle_key(&mut s, &project, key(KeyCode::Tab), &Rects::empty());
+    assert!(matches!(
+        s.overlay,
+        Overlay::Join {
+            language: Some(crate::workspace::runtime::Runtime::Python),
+            ..
+        }
+    ));
+    handle_key(&mut s, &project, key(KeyCode::Enter), &Rects::empty());
+    assert!(matches!(s.overlay, Overlay::None));
+    assert!(s.pending_jobs.iter().any(|j| matches!(
+        j,
+        Job::Join { target, language }
+            if target == "abc351_a"
+                && *language == Some(crate::workspace::runtime::Runtime::Python)
+    )));
+    // Cycling wraps back to the workspace default.
+    handle_key(&mut s, &project, key(KeyCode::Char('J')), &Rects::empty());
+    for _ in 0..4 {
+        handle_key(&mut s, &project, key(KeyCode::Tab), &Rects::empty());
+    }
+    assert!(matches!(s.overlay, Overlay::Join { language: None, .. }));
 }
 
 fn click(state: &mut AppState, rects: &Rects, x: u16, y: u16) {

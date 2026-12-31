@@ -200,3 +200,55 @@ fn inspect_distinguishes_unmanaged_and_manually_edited_contests() {
         assert_eq!(fs::read_to_string(&other).unwrap(), user_config);
     }
 }
+
+/// #979: a Python-family package gaining its first Rust variant gets
+/// the full pinned env (`Cargo.toml`/`Cargo.lock`/`rust-toolchain.
+/// toml`/`.cargo/config.toml`) installed into the existing directory
+/// — never a bare manifest (design doc §5.2).
+#[test]
+fn rust_variant_into_python_package_installs_pinned_env_files() {
+    let (_dir, root) = temp_root();
+    fs::write(root.atc_dir.join("rust.toml"), "snapshot = 'bundled'\n").unwrap();
+    fs::write(root.atc_dir.join("template.rs"), "fn main() {}\n").unwrap();
+    let contest = root.root.join("abc351");
+
+    // Python variant first: `src/a.py`, no Cargo files.
+    super::super::commit::commit_joins(
+        &root,
+        pending_problem("abc351", "abc351_a", "a"),
+        None,
+        Some(crate::workspace::runtime::Runtime::Python),
+    )
+    .unwrap();
+    assert!(contest.join("src/a.py").is_file());
+    assert!(!contest.join("Cargo.toml").exists());
+
+    // Rust variant join carrying the prepared pinned env — the same
+    // `contest_env` `join_target` hands `commit_joins`.
+    let env = crate::rust_env::for_join(&root, "abc351", &|_| {}).unwrap();
+    super::super::commit::commit_joins(
+        &root,
+        pending_problem("abc351", "abc351_a", "a"),
+        Some(&env),
+        Some(crate::workspace::runtime::Runtime::Rust),
+    )
+    .unwrap();
+
+    for file in [
+        "Cargo.toml",
+        "Cargo.lock",
+        "rust-toolchain.toml",
+        ".cargo/config.toml",
+        "src/a.rs",
+        "src/a.py",
+    ] {
+        assert!(contest.join(file).is_file(), "missing {file}");
+    }
+    let manifest = fs::read_to_string(contest.join("Cargo.toml")).unwrap();
+    assert!(manifest.contains("[workspace]"), "{manifest}");
+    assert!(
+        fs::read_to_string(contest.join(".cargo/config.toml"))
+            .unwrap()
+            .contains("--cfg")
+    );
+}

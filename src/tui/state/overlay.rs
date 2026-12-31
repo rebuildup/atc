@@ -11,9 +11,11 @@ pub enum Overlay {
         index: usize,
     },
     /// Variant picker for one problem (`v` / rail badge click,
-    /// design doc §0.6): lists the available runtimes with each
-    /// variant's last test verdict; Enter persists the choice to
-    /// `.atc/selections.json`.
+    /// design doc §0.6): lists every runtime — existing variants
+    /// plus not-yet-created languages marked `created: false` —
+    /// with each variant's last test verdict; Enter persists an
+    /// existing choice to `.atc/selections.json` or fetches a
+    /// missing one through the join core.
     VariantPicker {
         /// `contest/task` key of the problem being picked for.
         problem: String,
@@ -32,10 +34,16 @@ pub enum Overlay {
         /// Selected item index within the section.
         item: usize,
     },
-    /// Join contest modal (`J`).
+    /// Join contest/problem modal (`J`): free-text target plus an
+    /// optional fetch language (`Tab` cycles default → rust →
+    /// python → pypy). A single-problem join with an explicit
+    /// language records the variant selection like CLI
+    /// `join --language` (design doc §0.1/§0.6).
     Join {
-        /// Contest id input buffer.
+        /// Contest/problem id or URL input buffer.
         input: String,
+        /// Explicit fetch runtime; `None` = workspace default.
+        language: Option<crate::workspace::runtime::Runtime>,
     },
     /// Waiting for official submit form details.
     SubmitPreparing {
@@ -86,12 +94,17 @@ pub enum Overlay {
     },
 }
 
-/// One row of the variant picker: an available runtime plus its
-/// last local-test verdict label (`—` when never run).
+/// One row of the variant picker: a runtime plus its last
+/// local-test verdict label (`—` when never run). `created` is
+/// `false` for a runtime whose source does not exist yet —
+/// selecting it fetches the variant through the shared join core
+/// instead of recording a selection directly (design doc §0.6).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VariantRow {
     /// The variant runtime (`rust` / `python` / `pypy`).
     pub runtime: crate::workspace::runtime::Runtime,
+    /// Whether the variant's source already exists on disk.
+    pub created: bool,
     /// Verdict badge text (`PASS`, `STALE`, …, `—`).
     pub badge: String,
 }

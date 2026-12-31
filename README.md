@@ -107,9 +107,10 @@ atc test abc081/abc081_b
 runtime は作業場の既定値で、問題ごとの variant はソースの実在で決まります。同じ作業場に `b.rs` と `b.py` を共存させられます。Rust の作業場に Python の解答を足すなら、問題を指定して `join` に言語を渡します。
 
 ```sh
-atc join abc081_b --language python   # abc081/src/b.py を追加。既存の b.rs は残る
-atc test abc081/abc081_b@python       # Python variant だけをテスト
-atc test abc081/abc081_b --runtime pypy  # PyPy variant（同じ .py）をテスト
+atc join abc081_b --language python   # abc081/src/b.py を追加。既存の b.rs は残り、python が選択として記録される
+atc test abc081/abc081_b               # 記録どおり Python variant をテスト（再指定不要）
+atc test abc081/abc081_b@pypy          # PyPy variant（同じ .py）に切り替えてテスト
+atc test abc081/abc081_b --runtime rust  # Rust variant に戻してテスト
 ```
 
 どの variant を使うかは、`@<runtime>` 接尾辞・`--runtime`・`.atc/selections.json` の記録・TUI の variant 選択（`v`）の順で決まります。一度選んだ variant は以降の引数なしの `test` / `submit` にも使われます。詳しくは [CLI](docs/cli.md) と [TUI](docs/tui.md) を参照してください。
